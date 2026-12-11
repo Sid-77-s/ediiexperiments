@@ -613,13 +613,16 @@ export class AppShell {
     listening: boolean,
     _supported: boolean,
     label: string,
-    mode: ListeningMode = this.currentListeningMode
+    mode: ListeningMode = this.currentListeningMode,
+    audioSuspended = false
   ): void {
     this.voiceBtn.classList.toggle('is-active', listening);
     this.voiceBtn.setAttribute('aria-pressed', String(listening));
     this.voiceBtn.title = label;
     if (!listening) {
       this.voiceLabelEl.textContent = 'Start Mic';
+    } else if (audioSuspended) {
+      this.voiceLabelEl.textContent = 'Tap to Enable Mic';
     } else if (mode === 'wake_word') {
       this.voiceLabelEl.textContent = 'Wake Mic On';
     } else if (mode === 'push_to_talk') {

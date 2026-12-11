@@ -60,7 +60,7 @@ function excludeOversizedOnnxWasm(): Plugin {
       if (!code.includes('ort-wasm')) return null;
       const rewritten = code.replace(
         ortWasmUrlRe,
-        `new URL("https://cdn.jsdelivr.net/npm/onnxruntime-web@${ortVersion}/dist/ort-wasm-simd-threaded.asyncify.wasm")`
+        `new URL("https://cdn.jsdelivr.net/npm/onnxruntime-web@${ortVersion}/dist/ort-wasm-simd-threaded.wasm")`
       );
       if (rewritten === code) return null;
       return { code: rewritten, map: null };

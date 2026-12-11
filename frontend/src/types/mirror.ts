@@ -322,6 +322,7 @@ export interface AudioGateTelemetry {
   mode: ListeningMode;
   rejectedHallucinations?: number;
   statusText?: string;
+  audioSuspended?: boolean;
 }
 
 export interface MediaDeviceOption {

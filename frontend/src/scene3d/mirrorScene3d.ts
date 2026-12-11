@@ -679,7 +679,7 @@ export class MirrorScene3D {
     if (!this.scene) return;
     this.clearCurrentObject();
 
-    // Normalize bounding box to target size (~1.45 world units)
+    // Normalize bounding box to target size (~1.62 world units)
     const box = new THREE.Box3().setFromObject(rawModel);
     const size = new THREE.Vector3();
     const center = new THREE.Vector3();
@@ -687,7 +687,7 @@ export class MirrorScene3D {
     box.getCenter(center);
 
     const maxDim = Math.max(size.x, size.y, size.z, 0.001);
-    const targetSize = 1.45;
+    const targetSize = 1.62;
     const scale = targetSize / maxDim;
 
     const pivot = new THREE.Group();

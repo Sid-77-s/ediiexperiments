@@ -38,7 +38,7 @@ const STEEL_BALL_CONTROL_ALIASES = new Set<string>([
 ]);
 
 const TRIGGER_LEAD_PREFIX =
-  /^(?:hey|imagine|show me|activate|summon|spawn|start|spin|create|draw|make)\s+/i;
+  /^(?:hey|imagine|show me|activate|summon|spawn|start|spin|create|generate|build|pull up|draw|make)\s+/i;
 
 export function normalizeTriggerText(text: string): string {
   return text
@@ -76,7 +76,7 @@ const DISALLOWED_TOKEN_RE =
 const FOLLOWUP_DISALLOWED_RE = /\b(not|don't|do not|but|and|or|then|maybe)\b|,/i;
 
 const FAST_COMMAND_RE =
-  /^(?:(imagine|show me|visualize|display|render|bring up|give me|create|draw|make|show)|(update|change|move|put|animate|remove|delete|hide))\s+(?:(?:a|an|the)\s+)?(.+?)[.!?]?$/i;
+  /^(?:(imagine|show me|visualize|display|render|bring up|pull up|give me|create|generate|spawn|summon|build|draw|make|show|let me see|can i see|i want to see|i want to generate)|(update|change|move|put|animate|remove|delete|hide))\s+(?:(?:a|an|the)\s+)?(.+?)(?:(?:[.!?…]+|,)+)?$/i;
 
 const EXISTENTIAL_ANCHOR_RE =
   /^(?:there is|there's|i have)\s+(?:(?:a|an|the)\s+)?(.+?)\s+(on my left hand|on my right hand|on my left palm|on my right palm|onto my left hand|onto my right hand|on my hand|on my palm|on hand|onto my hand|on my head|on the head|on my desk|on the desk|on the table|on a desk|on a table|onto the table|onto my desk|in front of me)[.!?]?$/i;
@@ -197,9 +197,7 @@ export function stripLeadingFillers(textClean: string): [string, boolean] {
     }
     work = work.slice(prefix.length).trim();
   }
-  if (work.endsWith('?')) {
-    work = work.replace(/\?+$/, '').trim();
-  }
+  work = work.replace(/(?:[.!?…]+|,)+$/, '').trim();
   return [work, isPolite];
 }
 
@@ -286,7 +284,8 @@ export function parseSimpleCommand(text: string): RawNlpPayload | null {
     });
   }
 
-  const [workText] = stripLeadingFillers(textClean);
+  let [workText] = stripLeadingFillers(textClean);
+  workText = workText.replace(/(?:[.!?…]+|,)+$/, '').trim();
   if (!workText) return null;
 
   // Allow 'left'/'right' only inside explicit supported hand/palm anchors
@@ -391,11 +390,20 @@ export function parseSimpleCommand(text: string): RawNlpPayload | null {
     verb === 'display' ||
     verb === 'render' ||
     verb === 'bring up' ||
+    verb === 'pull up' ||
     verb === 'give me' ||
     verb === 'create' ||
+    verb === 'generate' ||
+    verb === 'spawn' ||
+    verb === 'summon' ||
+    verb === 'build' ||
     verb === 'draw' ||
     verb === 'make' ||
-    verb === 'show'
+    verb === 'show' ||
+    verb === 'let me see' ||
+    verb === 'can i see' ||
+    verb === 'i want to see' ||
+    verb === 'i want to generate'
   ) {
     intent = 'demonstrating';
   } else if (verb === 'explain') {
@@ -524,7 +532,7 @@ export class FastProcessor {
     }
 
     let [workText] = stripLeadingFillers(textClean);
-    workText = workText.replace(/[.!?]+$/, '').trim();
+    workText = workText.replace(/(?:[.!?…]+|,)+$/, '').trim();
     if (!workText || FOLLOWUP_DISALLOWED_RE.test(workText)) {
       return null;
     }

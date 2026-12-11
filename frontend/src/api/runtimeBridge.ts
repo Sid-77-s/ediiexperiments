@@ -782,7 +782,7 @@ export class BrowserWebBridge implements MirrorRuntimeBridge {
       parser: 'atlas',
     };
 
-    this.emitPipelineResult(utterance, 'atlas', 'atlas', nlpState, plan, cleaned, entityId);
+    this.emitPipelineResult(utterance, 'atlas', 'atlas', nlpState, plan, cleaned, entityId, null);
   }
 
   async sendCommand(command: string): Promise<void> {
@@ -866,7 +866,7 @@ export class BrowserWebBridge implements MirrorRuntimeBridge {
       coreference_resolutions: [],
       parser: 'ui',
     };
-    this.emitPipelineResult('Clear 3D', 'ui', 'ui', nlpState, plan, null, null);
+    this.emitPipelineResult('Clear 3D', 'ui', 'ui', nlpState, plan, null, null, null);
   }
 
   async resetVisual(): Promise<void> {
@@ -920,6 +920,9 @@ export class BrowserWebBridge implements MirrorRuntimeBridge {
       this.pttActive = false;
     }
     this.audioVad?.setMode(mode);
+    if (this.audioVad?.isAudioSuspended()) {
+      void this.audioVad.resumeAudioContext();
+    }
     if (this.audioVad) {
       this.callbacks.onAudioTelemetry?.(this.audioVad.getTelemetry());
     }
@@ -930,6 +933,30 @@ export class BrowserWebBridge implements MirrorRuntimeBridge {
     if (this.destroyed) return;
     this.listeningMode = 'push_to_talk';
     this.pttActive = active;
+    if (this.audioVad?.isAudioSuspended()) {
+      void this.audioVad.resumeAudioContext();
+    }
+    if (
+      active &&
+      this.audioVad &&
+      !this.audioVad.isMicEnabled() &&
+      typeof navigator !== 'undefined' &&
+      typeof navigator.mediaDevices?.getUserMedia === 'function'
+    ) {
+      const vad = this.audioVad;
+      vad.setMode('push_to_talk');
+      void vad.start().then((ok) => {
+        if (this.destroyed) return;
+        if (ok && this.pttActive) {
+          vad.setPushToTalkActive(true);
+          this.callbacks.onAudioTelemetry?.(vad.getTelemetry());
+          this.emitHardwareSnapshot();
+        } else {
+          vad.setPushToTalkActive(false);
+        }
+      });
+      return;
+    }
     this.audioVad?.setPushToTalkActive(active);
     if (this.audioVad) {
       this.callbacks.onAudioTelemetry?.(this.audioVad.getTelemetry());
@@ -1120,6 +1147,8 @@ export class BrowserWebBridge implements MirrorRuntimeBridge {
       parser: result.parser,
     };
 
+    const generationError =
+      plan.action === 'CREATE' || plan.action === 'REMOVE' ? null : undefined;
     this.emitPipelineResult(
       cleaned,
       result.parser,
@@ -1127,7 +1156,8 @@ export class BrowserWebBridge implements MirrorRuntimeBridge {
       nlpState,
       plan,
       activeConcept,
-      activeVisualId
+      activeVisualId,
+      generationError
     );
   }
 
@@ -1138,7 +1168,8 @@ export class BrowserWebBridge implements MirrorRuntimeBridge {
     nlp: BackendNlpState,
     plan: VisualPlan,
     activeConcept: string | null,
-    activeVisualId: string | null
+    activeVisualId: string | null,
+    generationError?: string | null
   ): void {
     const timelineEntry: BackendTimelineEntry = {
       id: plan.event_id,
@@ -1156,7 +1187,8 @@ export class BrowserWebBridge implements MirrorRuntimeBridge {
       nlp,
       plan,
       activeConcept,
-      activeVisualId
+      activeVisualId,
+      generationError
     );
 
     this.callbacks.onPipeline?.({
@@ -1166,6 +1198,7 @@ export class BrowserWebBridge implements MirrorRuntimeBridge {
       plan,
       active_concept: activeConcept,
       active_visual_id: activeVisualId,
+      ...(generationError !== undefined ? { generation_error: generationError } : {}),
       timeline_entry: timelineEntry,
     });
   }
@@ -1203,7 +1236,8 @@ export class BrowserWebBridge implements MirrorRuntimeBridge {
     nlp: BackendNlpState,
     plan: VisualPlan | null,
     activeConcept: string | null = this.pipeline.fusionEngine.getActiveVisual()?.concept ?? null,
-    activeVisualId: string | null = this.pipeline.fusionEngine.getActiveVisual()?.visual_id ?? null
+    activeVisualId: string | null = this.pipeline.fusionEngine.getActiveVisual()?.visual_id ?? null,
+    generationError?: string | null
   ): BackendStateSnapshot {
     return {
       transcript,
@@ -1211,6 +1245,7 @@ export class BrowserWebBridge implements MirrorRuntimeBridge {
       plan,
       active_concept: activeConcept,
       active_visual_id: activeVisualId,
+      ...(generationError !== undefined ? { generation_error: generationError } : {}),
       vision: this.latestVision,
       hardware: this.buildHardwareState(),
       timeline: this.timeline,

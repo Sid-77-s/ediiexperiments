@@ -8,6 +8,7 @@ export interface VoiceStatus {
   mode: VoiceMode;
   pttActive: boolean;
   label: string;
+  audioSuspended?: boolean;
 }
 
 export interface VoiceInputCallbacks {
@@ -26,18 +27,21 @@ export class VoiceInputController {
   private mode: VoiceMode = 'continuous';
   private pttActive = false;
   private label = 'Whisper Mic Connecting…';
+  private audioSuspended = false;
 
   constructor(callbacks: VoiceInputCallbacks = {}) {
     this.callbacks = callbacks;
   }
 
   getStatus(): VoiceStatus {
+    const suspended = Boolean(this.listening && this.audioSuspended);
     return {
       supported: true,
       listening: this.listening,
       mode: this.mode,
       pttActive: this.pttActive,
-      label: this.label,
+      label: suspended ? 'Tap to Enable Mic' : this.label,
+      audioSuspended: suspended,
     };
   }
 
@@ -45,10 +49,12 @@ export class VoiceInputController {
     listening: boolean,
     label?: string,
     mode?: VoiceMode,
-    pttActive?: boolean
+    pttActive?: boolean,
+    audioSuspended = false
   ): void {
     const nextMode = mode ?? this.mode;
     const nextPtt = pttActive ?? (nextMode === 'push_to_talk' ? this.pttActive : false);
+    const nextSuspended = Boolean(listening && audioSuspended);
     const defaultLabel = !listening
       ? 'Mic Paused'
       : nextMode === 'wake_word'
@@ -63,7 +69,8 @@ export class VoiceInputController {
       this.listening === listening &&
       this.mode === nextMode &&
       this.pttActive === nextPtt &&
-      this.label === nextLabel
+      this.label === nextLabel &&
+      this.audioSuspended === nextSuspended
     ) {
       return;
     }
@@ -71,10 +78,22 @@ export class VoiceInputController {
     this.mode = nextMode;
     this.pttActive = nextPtt;
     this.label = nextLabel;
+    this.audioSuspended = nextSuspended;
+    this.callbacks.onStatusChange?.(this.getStatus());
+  }
+
+  setAudioSuspended(suspended: boolean): void {
+    const next = Boolean(suspended);
+    if (this.audioSuspended === next) return;
+    this.audioSuspended = next;
     this.callbacks.onStatusChange?.(this.getStatus());
   }
 
   toggle(): void {
+    if (this.listening && this.audioSuspended) {
+      this.callbacks.onToggleRequested?.(true);
+      return;
+    }
     this.callbacks.onToggleRequested?.(!this.listening);
   }
 }

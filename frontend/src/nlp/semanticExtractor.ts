@@ -331,6 +331,10 @@ export class SemanticExtractor {
       return 'instructing';
     }
 
+    if (matchedConcept && VISUAL_IMPERATIVE_RE.test(lower)) {
+      return 'demonstrating';
+    }
+
     if (
       lower.endsWith('?') ||
       /^(what is|what are|why does|why is|how does|how do|where is)\b/i.test(lower)
@@ -348,10 +352,6 @@ export class SemanticExtractor {
 
     // Concise noun-phrase / parenthetical concept prompts resolve to high-viz demonstrating
     if (isConciseNounPhrase && matchedConcept) {
-      return 'demonstrating';
-    }
-
-    if (matchedConcept && VISUAL_IMPERATIVE_RE.test(lower)) {
       return 'demonstrating';
     }
 
@@ -386,7 +386,11 @@ export class SemanticExtractor {
       const [stripped] = stripLeadingFillers(raw);
       const clean = normalizeKey(
         stripped
-          .replace(/^(?:show me|give me|pull up|visualize|display|render|imagine|create|generate|spawn|summon|build|draw|make|explain|what is|a|an|the)\s+/i, '')
+          .replace(
+            /^(?:show me|give me|pull up|bring up|visualize|display|render|imagine|create|generate|spawn|summon|build|draw|make|explain|what is)\s+/i,
+            ''
+          )
+          .replace(/^(?:a|an|the)\s+/i, '')
           .replace(/\b(?:structure|shape|model|diagram)\s+of\s+(?:a|an|the)?/i, '')
       );
       if (clean) {

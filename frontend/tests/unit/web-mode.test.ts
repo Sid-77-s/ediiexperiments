@@ -557,6 +557,376 @@ describe('Magic Mirror Public Web Mode Verification (M5)', () => {
       );
       vadDenied.destroy();
     });
+
+    it('M3: handles 48 kHz 128-sample chunks without missing soft-speech onset (~0.05 RMS across >= 150 ms)', async () => {
+      let transcribeCalls = 0;
+      const emitted: string[] = [];
+      let nowMs = 1000;
+
+      const vad = new WebAudioVad(
+        {
+          onTranscript: (ev) => emitted.push(ev.text),
+        },
+        {
+          nowMsFn: () => nowMs,
+          transcribeFn: async (audio) => {
+            transcribeCalls += 1;
+            assert.ok(audio.length >= 800, `Expected >= 800 samples for Whisper, got ${audio.length}`);
+            return 'Generate a dragon';
+          },
+        }
+      );
+
+      let samplePhase = 0;
+      const make48kChunk = (amp: number): Float32Array => {
+        const chunk = new Float32Array(128);
+        for (let i = 0; i < 128; i += 1) {
+          chunk[i] = amp * Math.sin((2 * Math.PI * 220 * samplePhase) / 48000);
+          samplePhase += 1;
+        }
+        return chunk;
+      };
+
+      const chunkStepMs = 128 / 48; // ~2.667 ms per 48 kHz render quantum
+
+      // 1. Short 2-chunk 48 kHz click spike (~5.3 ms) must NOT trigger speech onset
+      for (let i = 0; i < 2; i += 1) {
+        vad.processAudioFrame(make48kChunk(0.35), 48000, nowMs);
+        nowMs += chunkStepMs;
+      }
+      for (let i = 0; i < 30; i += 1) {
+        vad.processAudioFrame(make48kChunk(0.002), 48000, nowMs);
+        nowMs += chunkStepMs;
+      }
+      assert.equal(vad.getTelemetry().inSpeech, false);
+      assert.equal(transcribeCalls, 0);
+
+      // 2. Realistic soft speech (~0.05 RMS = 0.071 sine peak) across 200 ms (75 x 128-sample @ 48 kHz)
+      let enteredSpeech = false;
+      for (let i = 0; i < 75; i += 1) {
+        vad.processAudioFrame(make48kChunk(0.071), 48000, nowMs);
+        if (vad.getTelemetry().inSpeech) {
+          enteredSpeech = true;
+        }
+        nowMs += chunkStepMs;
+      }
+      assert.equal(enteredSpeech, true, 'Expected 48 kHz 128-sample soft speech (~0.05 RMS) to trigger speech onset');
+
+      // 3. Trailing silence (~700 ms) triggers flush and transcription
+      for (let i = 0; i < 265; i += 1) {
+        vad.processAudioFrame(make48kChunk(0.002), 48000, nowMs);
+        nowMs += chunkStepMs;
+      }
+      await new Promise((r) => setTimeout(r, 20));
+      assert.equal(transcribeCalls, 1);
+      assert.deepEqual(emitted, ['Generate a dragon']);
+      vad.destroy();
+    });
+
+    it('M3: preserves suspended-AudioContext status during Whisper load and clears isAudioSuspended() via resumeAudioContext() and setMicEnabled(true)', async () => {
+      const savedWindow = (globalThis as Record<string, unknown>).window;
+      const savedDocument = globalThis.document;
+      const savedNavigator = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+      const savedFetch = globalThis.fetch;
+      const savedWarn = console.warn;
+
+      let trackStopped = false;
+      const makeStream = () => ({
+        getTracks: () => [
+          {
+            stop: () => {
+              trackStopped = true;
+            },
+          },
+        ],
+        getAudioTracks: () => [
+          {
+            label: 'Test Mic',
+            stop: () => {
+              trackStopped = true;
+            },
+          },
+        ],
+      });
+
+      const makeSuspendedCtxCtor = () =>
+        class MockSuspendedAudioContext {
+          state: 'suspended' | 'running' = 'suspended';
+          sampleRate = 16000;
+          destination = {};
+          resumeCalls = 0;
+          private listeners = new Map<string, Set<() => void>>();
+
+          createMediaStreamSource() {
+            return { connect: () => {}, disconnect: () => {} };
+          }
+          createGain() {
+            return { gain: { value: 1 }, connect: () => {}, disconnect: () => {} };
+          }
+          createScriptProcessor() {
+            return { onaudioprocess: null, connect: () => {}, disconnect: () => {} };
+          }
+          addEventListener(type: string, cb: () => void) {
+            let set = this.listeners.get(type);
+            if (!set) {
+              set = new Set();
+              this.listeners.set(type, set);
+            }
+            set.add(cb);
+          }
+          removeEventListener(type: string, cb: () => void) {
+            this.listeners.get(type)?.delete(cb);
+          }
+          async resume(): Promise<void> {
+            this.resumeCalls += 1;
+            // First resume() happens during pre-gesture auto-start and stays suspended
+            if (this.resumeCalls >= 2) {
+              this.state = 'running';
+              for (const cb of this.listeners.get('statechange') ?? []) cb();
+            }
+          }
+          async close(): Promise<void> {}
+        };
+
+      try {
+        Object.defineProperty(globalThis, 'navigator', {
+          configurable: true,
+          writable: true,
+          value: {
+            mediaDevices: {
+              getUserMedia: async () => makeStream(),
+            },
+          },
+        });
+        (globalThis as Record<string, unknown>).document = {
+          createElement: (tag: string) => new MockElement(tag),
+        };
+        (globalThis as Record<string, unknown>).window = {
+          devicePixelRatio: 1,
+          AudioContext: makeSuspendedCtxCtor(),
+        };
+
+        // Part A: Without transcribeFn (offline fetch blocked), suspended status preserves unlock prompt during Whisper load
+        console.warn = () => {};
+        globalThis.fetch = (async () => {
+          throw new Error('Offline unit test');
+        }) as typeof fetch;
+
+        const loadingTelemetry: AudioGateTelemetry[] = [];
+        const vadWhisper = new WebAudioVad({
+          onTelemetry: (t) => loadingTelemetry.push(t),
+        });
+        const startedA = await vadWhisper.start();
+        assert.equal(startedA, true);
+        assert.equal(vadWhisper.isAudioSuspended(), true);
+        assert.equal(vadWhisper.getTelemetry().audioSuspended, true);
+        await new Promise((r) => setTimeout(r, 20));
+
+        const whisperStatuses = loadingTelemetry
+          .map((t) => t.statusText)
+          .filter((s): s is string => typeof s === 'string' && s.includes('Loading Whisper'));
+        assert.ok(whisperStatuses.length >= 1, 'Expected Whisper loading telemetry event');
+        for (const status of whisperStatuses) {
+          assert.ok(
+            status.includes('Click/Tap to Enable Mic Audio'),
+            `Expected suspended unlock prompt preserved in "${status}"`
+          );
+        }
+        vadWhisper.destroy();
+
+        // Part B: resumeAudioContext() unlocks suspended AudioContext and clears isAudioSuspended()
+        const vadResume = new WebAudioVad({}, { transcribeFn: async () => '' });
+        assert.equal(await vadResume.start(), true);
+        assert.equal(vadResume.isAudioSuspended(), true);
+        assert.equal(vadResume.getTelemetry().audioSuspended, true);
+
+        const resumed = await vadResume.resumeAudioContext();
+        assert.equal(resumed, true);
+        assert.equal(vadResume.isAudioSuspended(), false);
+        assert.equal(vadResume.getTelemetry().audioSuspended, false);
+        assert.equal(vadResume.getTelemetry().statusText, 'Listening');
+        vadResume.destroy();
+
+        // Part C: setMicEnabled(true) while suspended resumes without tearing down active MediaStream
+        trackStopped = false;
+        const vadToggle = new WebAudioVad({}, { transcribeFn: async () => '' });
+        assert.equal(await vadToggle.start(), true);
+        assert.equal(vadToggle.isAudioSuspended(), true);
+
+        const toggled = await vadToggle.setMicEnabled(true);
+        assert.equal(toggled, true);
+        assert.equal(trackStopped, false, 'Expected setMicEnabled(true) to resume without stopping existing stream');
+        assert.equal(vadToggle.isAudioSuspended(), false);
+        assert.equal(vadToggle.getTelemetry().audioSuspended, false);
+        assert.equal(vadToggle.getTelemetry().statusText, 'Listening');
+        vadToggle.destroy();
+      } finally {
+        (globalThis as Record<string, unknown>).window = savedWindow;
+        (globalThis as Record<string, unknown>).document = savedDocument;
+        if (savedNavigator) {
+          Object.defineProperty(globalThis, 'navigator', savedNavigator);
+        }
+        globalThis.fetch = savedFetch;
+        console.warn = savedWarn;
+      }
+    });
+
+    it('M3: ignores pointerdown/keydown on voice-sim-btn to avoid click toggle race, while non-button pointerdown unlocks and cleans up listeners', async () => {
+      const savedWindow = (globalThis as Record<string, unknown>).window;
+      const savedDocument = globalThis.document;
+      const savedNavigator = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+
+      const fakeStream = {
+        getTracks: () => [{ stop: () => {} }],
+        getAudioTracks: () => [{ label: 'Test Mic', stop: () => {} }],
+      };
+
+      const makeSuspendedCtxCtor = () =>
+        class MockSuspendedRaceAudioContext {
+          state: 'suspended' | 'running' = 'suspended';
+          sampleRate = 16000;
+          destination = {};
+          resumeCalls = 0;
+          private listeners = new Map<string, Set<() => void>>();
+
+          createMediaStreamSource() {
+            return { connect: () => {}, disconnect: () => {} };
+          }
+          createGain() {
+            return { gain: { value: 1 }, connect: () => {}, disconnect: () => {} };
+          }
+          createScriptProcessor() {
+            return { onaudioprocess: null, connect: () => {}, disconnect: () => {} };
+          }
+          addEventListener(type: string, cb: () => void) {
+            let set = this.listeners.get(type);
+            if (!set) {
+              set = new Set();
+              this.listeners.set(type, set);
+            }
+            set.add(cb);
+          }
+          removeEventListener(type: string, cb: () => void) {
+            this.listeners.get(type)?.delete(cb);
+          }
+          async resume(): Promise<void> {
+            this.resumeCalls += 1;
+            if (this.resumeCalls >= 2) {
+              this.state = 'running';
+              for (const cb of this.listeners.get('statechange') ?? []) cb();
+            }
+          }
+          async close(): Promise<void> {}
+        };
+
+      const installDomListeners = () => {
+        const winListeners = new Map<string, Set<(ev?: unknown) => void>>();
+        const docListeners = new Map<string, Set<(ev?: unknown) => void>>();
+        (globalThis as Record<string, unknown>).window = {
+          devicePixelRatio: 1,
+          AudioContext: makeSuspendedCtxCtor(),
+          addEventListener: (type: string, cb: (ev?: unknown) => void) => {
+            let s = winListeners.get(type);
+            if (!s) {
+              s = new Set();
+              winListeners.set(type, s);
+            }
+            s.add(cb);
+          },
+          removeEventListener: (type: string, cb: (ev?: unknown) => void) => {
+            winListeners.get(type)?.delete(cb);
+          },
+        };
+        (globalThis as Record<string, unknown>).document = {
+          createElement: (tag: string) => new MockElement(tag),
+          addEventListener: (type: string, cb: (ev?: unknown) => void) => {
+            let s = docListeners.get(type);
+            if (!s) {
+              s = new Set();
+              docListeners.set(type, s);
+            }
+            s.add(cb);
+          },
+          removeEventListener: (type: string, cb: (ev?: unknown) => void) => {
+            docListeners.get(type)?.delete(cb);
+          },
+        };
+        return { winListeners, docListeners };
+      };
+
+      try {
+        Object.defineProperty(globalThis, 'navigator', {
+          configurable: true,
+          writable: true,
+          value: {
+            mediaDevices: {
+              getUserMedia: async () => fakeStream,
+            },
+          },
+        });
+
+        // Case 1: pointerdown/keydown on voice-sim-btn leaves AudioContext suspended until click -> setMicEnabled(true)
+        const domA = installDomListeners();
+        const vadBtn = new WebAudioVad({}, { transcribeFn: async () => '' });
+        assert.equal(await vadBtn.start(), true);
+        assert.equal(vadBtn.isMicEnabled(), true);
+        assert.equal(vadBtn.isAudioSuspended(), true);
+
+        const voiceBtnEvent = {
+          target: {
+            closest: (sel: string) => (sel === '[data-testid="voice-sim-btn"]' ? {} : null),
+          },
+        };
+        for (const cb of Array.from(domA.winListeners.get('pointerdown') ?? [])) {
+          cb(voiceBtnEvent);
+        }
+        for (const cb of Array.from(domA.docListeners.get('keydown') ?? [])) {
+          cb(voiceBtnEvent);
+        }
+        await new Promise((r) => setTimeout(r, 15));
+
+        assert.equal(vadBtn.isAudioSuspended(), true, 'pointerdown/keydown on voice-sim-btn must NOT unlock before click');
+        assert.ok((domA.winListeners.get('pointerdown')?.size ?? 0) >= 1, 'gesture listeners should remain attached');
+
+        // Simulated click handler calls setMicEnabled(true) while suspended -> unlocks and keeps mic enabled
+        assert.equal(await vadBtn.setMicEnabled(true), true);
+        assert.equal(vadBtn.isMicEnabled(), true);
+        assert.equal(vadBtn.isAudioSuspended(), false);
+        assert.equal(vadBtn.getTelemetry().audioSuspended, false);
+        assert.equal(domA.winListeners.get('pointerdown')?.size ?? 0, 0);
+        assert.equal(domA.docListeners.get('keydown')?.size ?? 0, 0);
+        vadBtn.destroy();
+
+        // Case 2: pointerdown on any non-button target DOES resume AudioContext and removes gesture listeners
+        const domB = installDomListeners();
+        const vadStage = new WebAudioVad({}, { transcribeFn: async () => '' });
+        assert.equal(await vadStage.start(), true);
+        assert.equal(vadStage.isAudioSuspended(), true);
+
+        const nonBtnEvent = {
+          target: {
+            closest: () => null,
+          },
+        };
+        for (const cb of Array.from(domB.winListeners.get('pointerdown') ?? [])) {
+          cb(nonBtnEvent);
+        }
+        await new Promise((r) => setTimeout(r, 15));
+
+        assert.equal(vadStage.isMicEnabled(), true);
+        assert.equal(vadStage.isAudioSuspended(), false);
+        assert.equal(vadStage.getTelemetry().audioSuspended, false);
+        assert.equal(domB.winListeners.get('pointerdown')?.size ?? 0, 0);
+        assert.equal(domB.docListeners.get('keydown')?.size ?? 0, 0);
+        vadStage.destroy();
+      } finally {
+        (globalThis as Record<string, unknown>).window = savedWindow;
+        (globalThis as Record<string, unknown>).document = savedDocument;
+        if (savedNavigator) {
+          Object.defineProperty(globalThis, 'navigator', savedNavigator);
+        }
+      }
+    });
   });
 
   describe('WebVisionEngine / OpportunitySmoother', () => {

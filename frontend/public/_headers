@@ -9,6 +9,9 @@
 /
   Cache-Control: no-cache, no-store, must-revalidate
 
+/runtime-config.json
+  Cache-Control: no-cache, no-store, must-revalidate
+
 /assets/manifest.json
   Cache-Control: no-cache
 

@@ -36,6 +36,7 @@ async function bootstrap(): Promise<void> {
   let micActive = false;
   let listeningMode: ListeningMode = 'continuous';
   let pttActive = false;
+  let audioSuspended = false;
   let engineMode: RuntimeEngineMode = 'local';
   let cameraLabel = 'Connecting to Mirror…';
   let activeConcept: string | null = null;
@@ -53,11 +54,13 @@ async function bootstrap(): Promise<void> {
     }
     const camTag = cameraActive ? cameraLabel : engineMode === 'web' ? 'Camera Standby' : 'Camera Paused';
     const micTag = micActive
-      ? listeningMode === 'wake_word'
-        ? 'Wake "Mirror" On'
-        : listeningMode === 'push_to_talk'
-          ? 'PTT Mic Ready'
-          : 'Whisper Mic On'
+      ? voiceController.getStatus().audioSuspended
+        ? 'Tap to Enable Mic'
+        : listeningMode === 'wake_word'
+          ? 'Wake "Mirror" On'
+          : listeningMode === 'push_to_talk'
+            ? 'PTT Mic Ready'
+            : 'Whisper Mic On'
       : 'Mic Paused';
     appShell.setStageStatus(`${camTag} · ${micTag}`);
     appShell.setCameraStatus(cameraActive);
@@ -77,14 +80,27 @@ async function bootstrap(): Promise<void> {
       hardware.camera_label ||
       (cameraActive ? 'Live Camera' : engineMode === 'web' ? 'Camera Standby' : 'Camera Paused');
     appShell.setCameraStatus(cameraActive);
-    voiceController.setBackendState(micActive, hardware.mic_label, listeningMode, pttActive);
+    voiceController.setBackendState(
+      micActive,
+      hardware.mic_label,
+      listeningMode,
+      pttActive,
+      audioSuspended
+    );
     updateStageStatusPill();
   };
 
   const applyAudioTelemetry = (telemetry: AudioGateTelemetry) => {
     listeningMode = telemetry.mode;
+    const nextSuspended = Boolean(telemetry.audioSuspended);
+    const suspendedChanged = nextSuspended !== audioSuspended;
+    audioSuspended = nextSuspended;
+    voiceController.setAudioSuspended(nextSuspended);
     appShell.updateAudioTelemetry(telemetry);
     hudPanel?.updateAudioTelemetry(telemetry);
+    if (suspendedChanged) {
+      updateStageStatusPill();
+    }
   };
 
   const applySnapshot = (snapshot: BackendStateSnapshot) => {
@@ -102,7 +118,13 @@ async function bootstrap(): Promise<void> {
       });
     },
     onStatusChange: (status) => {
-      appShell.setVoiceStatus(status.listening, status.supported, status.label, status.mode);
+      appShell.setVoiceStatus(
+        status.listening,
+        status.supported,
+        status.label,
+        status.mode,
+        Boolean(status.audioSuspended)
+      );
     },
   });
 
@@ -266,7 +288,8 @@ async function bootstrap(): Promise<void> {
     initialVoiceStatus.listening,
     initialVoiceStatus.supported,
     initialVoiceStatus.label,
-    initialVoiceStatus.mode
+    initialVoiceStatus.mode,
+    Boolean(initialVoiceStatus.audioSuspended)
   );
   updateStageStatusPill();
 

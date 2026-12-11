@@ -1223,6 +1223,31 @@ export class WebVisionEngine {
       }
     }
 
+    if (this.activeConcept) {
+      // Compact bottom status pill so centered 3D models are never occluded
+      const barW = Math.min(360, Math.max(220, w * 0.56));
+      const barH = 34;
+      const bx = (w - barW) / 2;
+      const by = Math.max(12, h - 56);
+
+      ctx.fillStyle = ink;
+      ctx.fillRect(bx + 2, by + 2, barW, barH);
+      ctx.fillStyle = surface;
+      ctx.fillRect(bx, by, barW, barH);
+      ctx.strokeStyle = ink;
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(bx, by, barW, barH);
+
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = muted;
+      ctx.font = '600 12px "JetBrains Mono", monospace';
+      const prefix = this.cameraEnabled ? 'Standby' : 'Paused';
+      ctx.fillText(`${prefix} · ${this.activeConcept}`, w / 2, by + barH / 2, barW - 16);
+      ctx.restore();
+      return;
+    }
+
     // Center editorial standby card
     const cardW = Math.min(340, Math.max(200, w * 0.56));
     const cardH = 84;
@@ -1248,9 +1273,7 @@ export class WebVisionEngine {
 
     ctx.fillStyle = muted;
     ctx.font = '500 13px "Patrick Hand", sans-serif';
-    const sub = this.activeConcept
-      ? `Active 3D Concept: ${this.activeConcept}`
-      : 'Click stage to anchor · 3D renderer ready';
+    const sub = 'Click stage to anchor · 3D renderer ready';
     ctx.fillText(sub, w / 2, cy + 56);
     ctx.restore();
   }

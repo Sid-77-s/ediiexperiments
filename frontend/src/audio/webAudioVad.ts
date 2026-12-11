@@ -10,6 +10,7 @@ export interface AudioGateTelemetry {
   mode: ListeningMode;
   rejectedHallucinations?: number;
   statusText?: string;
+  audioSuspended?: boolean;
 }
 
 export interface WebAudioVadCallbacks {
@@ -45,6 +46,10 @@ const PREROLL_SECONDS = 0.35;
 const TRAILING_SILENCE_SECONDS = 0.48;
 const MAX_UTTERANCE_SECONDS = 12.0;
 const MIN_FLUSH_SAMPLES = 800; // 50ms at 16 kHz
+const SMALL_FRAME_THRESHOLD_SAMPLES = 256; // 16ms at 16 kHz
+const ACCUMULATED_FRAME_SAMPLES = 512; // 32ms at 16 kHz
+const PTT_WORKLET_FLUSH_WAIT_MS = 25;
+const FALLBACK_ORT_WEB_VERSION = '1.31.0-dev.20260914-8d85527a0';
 const MAX_BUFFER_SAMPLES = Math.round(TARGET_SAMPLE_RATE * MAX_UTTERANCE_SECONDS);
 const PREROLL_MAX_SAMPLES = Math.round(TARGET_SAMPLE_RATE * PREROLL_SECONDS);
 const TELEMETRY_INTERVAL_MS = 66; // ~15 Hz
@@ -240,12 +245,38 @@ function clamp(val: number, min: number, max: number): number {
 
 const WORKLET_PROCESSOR_SOURCE = `
 class MagicMirrorVadProcessor extends AudioWorkletProcessor {
+  constructor() {
+    super();
+    const sr = typeof sampleRate === 'number' && sampleRate > 0 ? sampleRate : 48000;
+    this.targetSamples = Math.max(512, Math.round(sr * 0.032));
+    this.buffer = new Float32Array(this.targetSamples);
+    this.offset = 0;
+    this.port.onmessage = (ev) => {
+      if (ev && ev.data === 'flush' && this.offset > 0) {
+        const partial = this.buffer.slice(0, this.offset);
+        this.offset = 0;
+        this.port.postMessage(partial, [partial.buffer]);
+      }
+    };
+  }
   process(inputs) {
     const input = inputs && inputs[0];
-    if (input && input[0] && input[0].length > 0) {
-      const copy = new Float32Array(input[0].length);
-      copy.set(input[0]);
-      this.port.postMessage(copy, [copy.buffer]);
+    const ch = input && input[0];
+    if (ch && ch.length > 0) {
+      let readOffset = 0;
+      while (readOffset < ch.length) {
+        const space = this.targetSamples - this.offset;
+        const toCopy = Math.min(space, ch.length - readOffset);
+        this.buffer.set(ch.subarray(readOffset, readOffset + toCopy), this.offset);
+        this.offset += toCopy;
+        readOffset += toCopy;
+        if (this.offset >= this.targetSamples) {
+          const chunk = this.buffer;
+          this.buffer = new Float32Array(this.targetSamples);
+          this.offset = 0;
+          this.port.postMessage(chunk, [chunk.buffer]);
+        }
+      }
     }
     return true;
   }
@@ -291,11 +322,17 @@ export class WebAudioVad {
   private utteranceChunks: Float32Array[] = [];
   private prerollChunks: Float32Array[] = [];
   private prerollSamples = 0;
+  private pendingInputChunks: Float32Array[] = [];
+  private pendingInputSamples = 0;
+  private pttFlushingTail = false;
+  private pttFlushTimer: ReturnType<typeof setTimeout> | null = null;
+  private pttFlushToken = 0;
   private rejectedHallucinations = 0;
   private wakeSessionUntilMs = 0;
 
   // Telemetry & status
   private statusText = 'Mic Standby';
+  private whisperLoadPhaseText: string | null = null;
   private lastTelemetryMs = -Infinity;
   private lastTranscribeErrorToastMs = -Infinity;
 
@@ -345,6 +382,54 @@ export class WebAudioVad {
     return this.pttActive;
   }
 
+  isAudioSuspended(): boolean {
+    return Boolean(this.micEnabled && this.audioCtx?.state === 'suspended');
+  }
+
+  async resumeAudioContext(): Promise<boolean> {
+    if (this.disposed || !this.micEnabled || !this.audioCtx) {
+      return false;
+    }
+    const ctx = this.audioCtx;
+    if (ctx.state === 'running') {
+      this.removeGestureResumeListeners();
+      this.statusText = this.getUnlockedOrWhisperStatusText();
+      this.emitHardwareState();
+      this.emitTelemetry(true);
+      return true;
+    }
+    if (ctx.state === 'suspended' && typeof ctx.resume === 'function') {
+      let resumeTimer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        const resumePromise = Promise.resolve(ctx.resume()).catch(() => undefined);
+        await Promise.race([
+          resumePromise,
+          new Promise<void>((resolve) => {
+            resumeTimer = setTimeout(resolve, AUDIO_RESUME_TIMEOUT_MS);
+          }),
+        ]);
+      } catch {
+        // Ignore synchronous resume errors
+      } finally {
+        if (resumeTimer !== undefined) {
+          clearTimeout(resumeTimer);
+        }
+      }
+    }
+    if (this.disposed || this.audioCtx !== ctx) {
+      return false;
+    }
+    if ((ctx.state as AudioContextState) === 'running') {
+      this.removeGestureResumeListeners();
+      this.statusText = this.getUnlockedOrWhisperStatusText();
+      this.emitHardwareState();
+      this.emitTelemetry(true);
+      return true;
+    }
+    this.emitTelemetry(true);
+    return false;
+  }
+
   getTelemetry(): AudioGateTelemetry {
     const onsetThreshold = Math.max(ONSET_MIN_THRESHOLD, this.noiseFloor * 3.0);
     return {
@@ -355,17 +440,19 @@ export class WebAudioVad {
       mode: this.mode,
       rejectedHallucinations: this.rejectedHallucinations,
       statusText: this.statusText,
+      audioSuspended: this.isAudioSuspended(),
     };
   }
 
   setMode(mode: ListeningMode): void {
     this.mode = mode;
     if (mode !== 'push_to_talk') {
+      this.cancelPendingPttFlush();
       this.pttActive = false;
     } else if (this.inSpeech && !this.pttActive) {
       this.resetBuffers();
     }
-    this.statusText = this.getDefaultStatusText();
+    this.statusText = this.getUnlockedOrWhisperStatusText();
     this.emitHardwareState();
     this.emitTelemetry(true);
   }
@@ -380,13 +467,31 @@ export class WebAudioVad {
     }
 
     if (next) {
+      this.cancelPendingPttFlush();
       this.resetBuffers();
       this.inSpeech = true;
       this.statusText = 'Recording (PTT)…';
       this.emitTelemetry(true);
     } else {
-      this.statusText = this.getDefaultStatusText();
-      void this.flushUtterance();
+      this.statusText = this.getUnlockedOrWhisperStatusText();
+      if (this.workletNode) {
+        this.cancelPendingPttFlush();
+        const token = ++this.pttFlushToken;
+        this.pttFlushingTail = true;
+        try {
+          this.workletNode.port.postMessage('flush');
+        } catch {
+          // Ignore flush postMessage errors on closing ports
+        }
+        this.pttFlushTimer = setTimeout(() => {
+          this.pttFlushTimer = null;
+          if (this.disposed || token !== this.pttFlushToken) return;
+          this.pttFlushingTail = false;
+          void this.flushUtterance();
+        }, PTT_WORKLET_FLUSH_WAIT_MS);
+      } else {
+        void this.flushUtterance();
+      }
       this.emitTelemetry(true);
     }
   }
@@ -394,6 +499,7 @@ export class WebAudioVad {
   async setMicEnabled(enabled: boolean): Promise<boolean> {
     if (this.disposed) return false;
     if (!enabled) {
+      this.cancelPendingPttFlush();
       this.micEnabled = false;
       this.pttActive = false;
       this.resetBuffers();
@@ -403,6 +509,9 @@ export class WebAudioVad {
       this.emitHardwareState();
       this.emitTelemetry(true);
       return false;
+    }
+    if (this.micEnabled && this.audioCtx?.state === 'suspended') {
+      return this.resumeAudioContext();
     }
     return this.start();
   }
@@ -514,6 +623,36 @@ export class WebAudioVad {
     if (this.disposed || rawFrame.length === 0) return;
 
     const frame = resampleTo16k(rawFrame, sampleRate);
+    if (frame.length < SMALL_FRAME_THRESHOLD_SAMPLES) {
+      const copy = new Float32Array(frame.length);
+      copy.set(frame);
+      this.pendingInputChunks.push(copy);
+      this.pendingInputSamples += copy.length;
+      if (this.pendingInputSamples < ACCUMULATED_FRAME_SAMPLES) {
+        return;
+      }
+      const merged = this.drainPendingInputBuffer();
+      if (merged) {
+        this.processResampled16kFrame(merged, nowMs);
+      }
+      return;
+    }
+
+    if (this.pendingInputSamples > 0) {
+      const pending = this.drainPendingInputBuffer();
+      if (pending) {
+        const combined = new Float32Array(pending.length + frame.length);
+        combined.set(pending, 0);
+        combined.set(frame, pending.length);
+        this.processResampled16kFrame(combined, nowMs);
+        return;
+      }
+    }
+
+    this.processResampled16kFrame(frame, nowMs);
+  }
+
+  private processResampled16kFrame(frame: Float32Array, nowMs: number): void {
     const rms = computeFrameRms(frame);
     this.lastRms = rms;
 
@@ -522,7 +661,7 @@ export class WebAudioVad {
     const frameDurSec = frame.length / TARGET_SAMPLE_RATE;
 
     if (this.mode === 'push_to_talk') {
-      if (!this.pttActive) {
+      if (!this.pttActive && !this.pttFlushingTail) {
         this.noiseFloor = clamp(
           this.noiseFloor * 0.94 + rms * 0.06,
           MIN_NOISE_FLOOR,
@@ -595,6 +734,12 @@ export class WebAudioVad {
    * Exposed publicly for deterministic Node unit testing.
    */
   flushUtterance(nowMs: number = this.nowMsFn()): Promise<string | null> {
+    if (this.pendingInputSamples > 0) {
+      const pending = this.drainPendingInputBuffer();
+      if (pending && (this.inSpeech || this.pttActive || this.pttFlushingTail)) {
+        this.appendUtteranceChunk(pending);
+      }
+    }
     const audio = this.drainUtteranceBuffer();
     this.inSpeech = false;
     this.onsetFrames = 0;
@@ -658,6 +803,7 @@ export class WebAudioVad {
 
   destroy(): void {
     this.disposed = true;
+    this.cancelPendingPttFlush();
     this.micEnabled = false;
     this.pttActive = false;
     this.resetBuffers();
@@ -692,14 +838,15 @@ export class WebAudioVad {
     if (ctx.state === 'suspended' && typeof ctx.resume === 'function') {
       let resumeTimer: ReturnType<typeof setTimeout> | undefined;
       try {
+        const resumePromise = Promise.resolve(ctx.resume()).catch(() => undefined);
         await Promise.race([
-          Promise.resolve()
-            .then(() => ctx.resume())
-            .catch(() => undefined),
+          resumePromise,
           new Promise<void>((resolve) => {
             resumeTimer = setTimeout(resolve, AUDIO_RESUME_TIMEOUT_MS);
           }),
         ]);
+      } catch {
+        // Ignore synchronous resume errors
       } finally {
         if (resumeTimer !== undefined) {
           clearTimeout(resumeTimer);
@@ -779,7 +926,8 @@ export class WebAudioVad {
     const finishUnlock = (): void => {
       this.removeGestureResumeListeners();
       if (!this.disposed && this.audioCtx === ctx) {
-        this.statusText = this.getDefaultStatusText();
+        this.statusText = this.getUnlockedOrWhisperStatusText();
+        this.emitHardwareState();
         this.emitTelemetry(true);
       }
     };
@@ -794,9 +942,13 @@ export class WebAudioVad {
       }
     };
 
-    const handleGesture = (): void => {
+    const handleGesture = (ev?: Event): void => {
       if (this.disposed || this.audioCtx !== ctx) {
         this.removeGestureResumeListeners();
+        return;
+      }
+      const target = ev?.target as { closest?: (sel: string) => unknown } | null | undefined;
+      if (target?.closest?.('[data-testid="voice-sim-btn"]')) {
         return;
       }
       if (ctx.state === 'running') {
@@ -804,14 +956,17 @@ export class WebAudioVad {
         return;
       }
       if (ctx.state === 'suspended' && typeof ctx.resume === 'function') {
-        void Promise.resolve()
-          .then(() => ctx.resume())
-          .then(() => {
-            if (!this.disposed && this.audioCtx === ctx && ctx.state === 'running') {
-              finishUnlock();
-            }
-          })
-          .catch(() => undefined);
+        try {
+          void Promise.resolve(ctx.resume())
+            .then(() => {
+              if (!this.disposed && this.audioCtx === ctx && ctx.state === 'running') {
+                finishUnlock();
+              }
+            })
+            .catch(() => undefined);
+        } catch {
+          // Ignore synchronous resume errors
+        }
       }
     };
 
@@ -870,6 +1025,9 @@ export class WebAudioVad {
   }
 
   private stopAudioCapture(): void {
+    this.cancelPendingPttFlush();
+    this.pendingInputChunks = [];
+    this.pendingInputSamples = 0;
     this.removeGestureResumeListeners();
     if (this.workletNode) {
       try {
@@ -930,7 +1088,8 @@ export class WebAudioVad {
     if (this.asrPipeline) return this.asrPipeline;
     if (this.asrLoadPromise) return this.asrLoadPromise;
 
-    this.statusText = 'Loading Whisper WASM…';
+    this.whisperLoadPhaseText = 'Loading Whisper WASM…';
+    this.statusText = this.formatWhisperStatusText(this.whisperLoadPhaseText);
     this.emitTelemetry(true);
 
     this.asrLoadPromise = (async (): Promise<AsrPipelineFn | null> => {
@@ -939,10 +1098,28 @@ export class WebAudioVad {
         const { env, pipeline } = transformers;
 
         env.allowLocalModels = false;
-        if (!globalThis.crossOriginIsolated) {
-          const onnxEnv = env.backends?.onnx;
-          if (onnxEnv?.wasm) {
-            onnxEnv.wasm.numThreads = 1;
+        const onnxEnv = env.backends?.onnx;
+        if (onnxEnv?.wasm) {
+          const wasmFlags = onnxEnv.wasm;
+          if (!globalThis.crossOriginIsolated) {
+            wasmFlags.numThreads = 1;
+          }
+          const ortVersion = onnxEnv.versions?.web || FALLBACK_ORT_WEB_VERSION;
+          const wasmPrefix = `https://cdn.jsdelivr.net/npm/onnxruntime-web@${ortVersion}/dist/`;
+          const currentPaths = wasmFlags.wasmPaths;
+          const shouldOverride =
+            !currentPaths ||
+            (typeof currentPaths === 'string' && currentPaths.includes('.asyncify.')) ||
+            (typeof currentPaths === 'object' &&
+              (!currentPaths.wasm ||
+                !currentPaths.mjs ||
+                String(currentPaths.wasm).includes('.asyncify.') ||
+                String(currentPaths.mjs).includes('.asyncify.')));
+          if (shouldOverride) {
+            wasmFlags.wasmPaths = {
+              mjs: `${wasmPrefix}ort-wasm-simd-threaded.mjs`,
+              wasm: `${wasmPrefix}ort-wasm-simd-threaded.wasm`,
+            };
           }
         }
 
@@ -954,8 +1131,16 @@ export class WebAudioVad {
             if (this.disposed) return;
             if (info?.status === 'progress_total' && typeof info.progress === 'number') {
               sawProgressTotal = true;
-              const pct = Math.max(0, Math.min(100, Math.round(info.progress)));
-              this.statusText = `Loading Whisper WASM (${pct}%)`;
+              if (info.progress >= 100) {
+                this.whisperLoadPhaseText = 'Initializing Whisper engine…';
+                this.statusText = this.formatWhisperStatusText(this.whisperLoadPhaseText);
+              } else {
+                const pct = Math.max(0, Math.min(100, Math.round(info.progress)));
+                this.whisperLoadPhaseText = `Loading Whisper WASM (${pct}%)`;
+                this.statusText = this.isAudioSuspended()
+                  ? `Click/Tap to Enable Mic Audio (${pct}%)`
+                  : this.whisperLoadPhaseText;
+              }
               this.emitTelemetry(true);
             } else if (
               !sawProgressTotal &&
@@ -963,23 +1148,32 @@ export class WebAudioVad {
               typeof info.progress === 'number'
             ) {
               const pct = Math.max(0, Math.min(100, Math.round(info.progress)));
-              this.statusText = `Loading Whisper WASM (${pct}%)`;
+              this.whisperLoadPhaseText = `Loading Whisper WASM (${pct}%)`;
+              this.statusText = this.isAudioSuspended()
+                ? `Click/Tap to Enable Mic Audio (${pct}%)`
+                : this.whisperLoadPhaseText;
               this.emitTelemetry(true);
             }
           },
         });
 
         if (this.disposed) return null;
+        this.whisperLoadPhaseText = null;
         this.asrPipeline = loaded as unknown as AsrPipelineFn;
         this.statusText = this.getDefaultStatusText();
         this.emitTelemetry(true);
         return this.asrPipeline;
-      } catch {
-        this.statusText = 'Whisper WASM Unavailable';
+      } catch (err) {
+        console.warn('[WebAudioVad] Whisper WASM initialization failed:', err);
+        this.whisperLoadPhaseText = null;
+        this.statusText = this.isAudioSuspended()
+          ? 'Click/Tap to Enable Mic Audio'
+          : 'Whisper WASM Unavailable';
         this.emitTelemetry(true);
         this.callbacks.onToast?.('Failed to initialize Whisper WASM voice model.', 'warn');
         return null;
       } finally {
+        this.whisperLoadPhaseText = null;
         this.asrLoadPromise = null;
       }
     })();
@@ -1073,6 +1267,32 @@ export class WebAudioVad {
     return merged;
   }
 
+  private drainPendingInputBuffer(): Float32Array | null {
+    if (this.pendingInputSamples === 0 || this.pendingInputChunks.length === 0) {
+      this.pendingInputChunks = [];
+      this.pendingInputSamples = 0;
+      return null;
+    }
+    const merged = new Float32Array(this.pendingInputSamples);
+    let offset = 0;
+    for (const chunk of this.pendingInputChunks) {
+      merged.set(chunk, offset);
+      offset += chunk.length;
+    }
+    this.pendingInputChunks = [];
+    this.pendingInputSamples = 0;
+    return merged;
+  }
+
+  private cancelPendingPttFlush(): void {
+    this.pttFlushToken += 1;
+    this.pttFlushingTail = false;
+    if (this.pttFlushTimer !== null) {
+      clearTimeout(this.pttFlushTimer);
+      this.pttFlushTimer = null;
+    }
+  }
+
   private resetBuffers(): void {
     this.inSpeech = false;
     this.onsetFrames = 0;
@@ -1081,6 +1301,28 @@ export class WebAudioVad {
     this.utteranceSamples = 0;
     this.prerollChunks = [];
     this.prerollSamples = 0;
+    this.pendingInputChunks = [];
+    this.pendingInputSamples = 0;
+  }
+
+  private formatWhisperStatusText(phaseText: string): string {
+    if (!this.isAudioSuspended()) {
+      return phaseText;
+    }
+    if (phaseText === 'Initializing Whisper engine…') {
+      return 'Click/Tap to Enable Mic Audio · Initializing Whisper…';
+    }
+    if (phaseText === 'Loading Whisper WASM…') {
+      return 'Click/Tap to Enable Mic Audio · Loading Whisper…';
+    }
+    return `Click/Tap to Enable Mic Audio · ${phaseText}`;
+  }
+
+  private getUnlockedOrWhisperStatusText(): string {
+    if (this.whisperLoadPhaseText) {
+      return this.formatWhisperStatusText(this.whisperLoadPhaseText);
+    }
+    return this.getDefaultStatusText();
   }
 
   private getDefaultStatusText(): string {

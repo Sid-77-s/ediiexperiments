@@ -68,6 +68,27 @@ async function assertNoHorizontalOverflow(page: Page): Promise<void> {
   ).toBeLessThanOrEqual(innerWidth);
 }
 
+async function countCanvasNonZeroAlphaPixels(page: Page, selector: string): Promise<number> {
+  return page.evaluate((sel) => {
+    const src = document.querySelector(sel) as HTMLCanvasElement | null;
+    if (!src || src.width === 0 || src.height === 0) return 0;
+    const probe = document.createElement('canvas');
+    const w = Math.min(src.width, 160);
+    const h = Math.min(src.height, 100);
+    probe.width = w;
+    probe.height = h;
+    const ctx = probe.getContext('2d');
+    if (!ctx) return 0;
+    ctx.drawImage(src, 0, 0, w, h);
+    const data = ctx.getImageData(0, 0, w, h).data;
+    let count = 0;
+    for (let i = 3; i < data.length; i += 4) {
+      if (data[i] > 0) count += 1;
+    }
+    return count;
+  }, selector);
+}
+
 async function assertWithinHorizontalViewport(locator: Locator, label: string): Promise<void> {
   await expect(locator, `${label} should be visible`).toBeVisible();
   const box = await locator.boundingBox();
@@ -795,6 +816,42 @@ test.describe('Magic Mirror Integrated E2E & Compliance Verification', () => {
     await expect(page.getByTestId('hud-anchor')).toHaveText('hand');
     await expect(oppBadge).toContainText(/steel ball/i);
     await expect(page.locator('[data-role="timeline-list"]')).toContainText(/Steel Ball/i);
+
+    // 5. M3: sendCommand('Generate a dragon') -> CREATE + rendered 3D pixels + hidden .opportunity-box + visible badge
+    await page.evaluate(async () => {
+      const w = window as unknown as { __mirrorBridge?: { sendCommand: (cmd: string) => Promise<void> } };
+      await w.__mirrorBridge?.sendCommand('Generate a dragon');
+    });
+    await expect(page.getByTestId('hud-action')).toHaveText(/CREATE/i, { timeout: 10_000 });
+    await expect(page.getByTestId('hud-concept')).toContainText(/dragon/i);
+    await expect(oppBox).toBeHidden();
+    await expect(oppBox).toHaveClass(/is-hidden/);
+    await expect(oppBadge).toBeVisible();
+    await expect(oppBadge).toContainText(/dragon/i);
+    await expect
+      .poll(() => countCanvasNonZeroAlphaPixels(page, '[data-testid="mirror-stage"] canvas.mirror-3d-canvas'), {
+        timeout: 10_000,
+      })
+      .toBeGreaterThan(0);
+
+    // 6. M3: speakViaVad('Generate a red apple.') -> CREATE + rendered 3D pixels + Web Edge Engine invariants
+    await speakViaVad('Generate a red apple.');
+    await expect(page.getByTestId('hud-transcript')).toHaveText('Generate a red apple.', { timeout: 10_000 });
+    await expect(page.getByTestId('hud-action')).toHaveText(/CREATE/i);
+    await expect(page.getByTestId('hud-concept')).toContainText(/apple/i);
+    await expect(oppBox).toBeHidden();
+    await expect(oppBox).toHaveClass(/is-hidden/);
+    await expect(oppBadge).toBeVisible();
+    await expect(oppBadge).toContainText(/apple/i);
+    await expect
+      .poll(() => countCanvasNonZeroAlphaPixels(page, '[data-testid="mirror-stage"] canvas.mirror-3d-canvas'), {
+        timeout: 10_000,
+      })
+      .toBeGreaterThan(0);
+
+    await expect(page.getByTestId('runtime-mode-badge')).toHaveText(/Web Edge Engine/i);
+    const domHtml = await page.evaluate(() => document.documentElement.outerHTML);
+    expect(domHtml).not.toMatch(/\b(?:webkit)?SpeechRecognition\b/);
 
     gate.assertZeroErrors();
   });

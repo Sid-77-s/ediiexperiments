@@ -404,4 +404,82 @@ describe('Magic Mirror NLP & Multimodal Fusion', () => {
     assert.notEqual(bigOneStep.plan.concept, 'lion');
     assert.notEqual(bigOneStep.plan.concept, 'formula 1 car');
   });
+
+  it('M3: handles Generate/Spawn/Pull up verbs, question-form imperatives, and ellipsis-punctuated follow-ups while preserving RC-5/casual rejections', () => {
+    const createCases: Array<{ phrase: string; expectedConcept: string }> = [
+      { phrase: 'Generate a dragon', expectedConcept: 'dragon' },
+      { phrase: 'Generate an apple', expectedConcept: 'apple' },
+      { phrase: 'Can you generate a dragon?', expectedConcept: 'dragon' },
+      { phrase: 'Can you generate Saturn?', expectedConcept: 'saturn' },
+      { phrase: 'Spawn a rocket', expectedConcept: 'rocket' },
+      { phrase: 'Pull up a microscope', expectedConcept: 'microscope' },
+      { phrase: 'Summon an apple', expectedConcept: 'apple' },
+      { phrase: 'Build a dragon', expectedConcept: 'dragon' },
+    ];
+
+    for (const { phrase, expectedConcept } of createCases) {
+      const pipeline = new MagicMirrorPipeline(catalog);
+      const step = pipeline.processText(phrase);
+      assert.equal(
+        step.nlpEvent?.speaker_activity[0]?.intent,
+        'demonstrating',
+        `Expected demonstrating intent for "${phrase}", got ${step.nlpEvent?.speaker_activity[0]?.intent}`
+      );
+      assert.equal(
+        step.plan.action,
+        'CREATE',
+        `Expected CREATE action for "${phrase}", got ${step.plan.action}`
+      );
+      assert.equal(
+        step.plan.concept,
+        expectedConcept,
+        `Expected concept "${expectedConcept}" for "${phrase}", got ${step.plan.concept}`
+      );
+    }
+
+    // Ellipsis and comma punctuation emitted by Whisper ("Show me a dog..." -> "Make it spin...")
+    const ellipsisPipeline = new MagicMirrorPipeline(catalog);
+    const dogCreate = ellipsisPipeline.processText('Show me a dog...');
+    assert.equal(dogCreate.plan.action, 'CREATE');
+    assert.equal(dogCreate.plan.concept, 'dog');
+    const dogId = dogCreate.plan.visual_id;
+    assert.ok(dogId, 'CREATE for "Show me a dog..." must allocate a visual_id');
+
+    const dogSpin = ellipsisPipeline.processText('Make it spin...');
+    assert.equal(dogSpin.plan.action, 'ANIMATE');
+    assert.equal(dogSpin.plan.visual_id, dogId);
+    assert.equal(dogSpin.plan.animation?.type, 'spin');
+
+    const dogBlue = ellipsisPipeline.processText('Change it to blue,');
+    assert.equal(dogBlue.plan.action, 'UPDATE');
+    assert.equal(dogBlue.plan.visual_id, dogId);
+    assert.ok(dogBlue.plan.semantic_state?.properties.includes('color:blue'));
+
+    const dogPause = ellipsisPipeline.processText('Okay, pause the animation...');
+    assert.equal(dogPause.plan.action, 'ANIMATE');
+    assert.equal(dogPause.plan.visual_id, dogId);
+    assert.equal(dogPause.plan.animation?.type, 'pause');
+    assert.equal(dogPause.plan.animation?.state, 'paused');
+
+    // Preserve casual anecdote & RC-5 stop-word / idle rejections
+    for (const casualPhrase of ['I saw a dog yesterday', 'Hey can you pass me the coffee']) {
+      const casualPipeline = new MagicMirrorPipeline(catalog);
+      const step = casualPipeline.processText(casualPhrase);
+      assert.equal(step.nlpEvent?.speaker_activity[0]?.intent, 'casual');
+      assert.equal(step.plan.action, 'NONE');
+      assert.equal(casualPipeline.fusionEngine.getActiveVisual(), null);
+    }
+
+    for (const idlePhrase of ['Test', 'Okay, pause the animation.', 'Show me a big one']) {
+      const idlePipeline = new MagicMirrorPipeline(catalog);
+      const step = idlePipeline.processText(idlePhrase);
+      assert.notEqual(step.plan.concept, 'earth');
+      assert.notEqual(step.plan.concept, 'lion');
+      assert.notEqual(step.plan.concept, 'formula 1 car');
+      assert.notEqual(step.plan.concept, 'test tube');
+      if (idlePhrase !== 'Show me a big one') {
+        assert.equal(step.plan.action, 'NONE');
+      }
+    }
+  });
 });
