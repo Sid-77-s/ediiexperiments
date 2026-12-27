@@ -19,8 +19,9 @@ from __future__ import annotations
 
 import math
 import json
+import re
 from pathlib import Path
-from typing import Optional, Tuple, Union
+from typing import List, Optional, Tuple, Union
 import numpy as np
 
 from integration.generation.geometry_primitives import (
@@ -81,6 +82,10 @@ class OrdinaryObject3DBuilder:
                     pass
         return None
 
+    @staticmethod
+    def _matches_word_phrase(clean: str, phrase: str) -> bool:
+        return bool(re.search(rf"(?:^|[^a-z0-9]){re.escape(phrase)}(?:$|[^a-z0-9])", clean))
+
     def build_or_retrieve(self, concept: str) -> Model3D:
         """Retrieves from library or constructs procedural 3D model."""
         # 1. Check local file library
@@ -88,25 +93,40 @@ class OrdinaryObject3DBuilder:
         if local_model is not None:
             return local_model
 
-        # 2. Procedural construction
-        clean = concept.strip().lower()
-        if "apple" in clean or "fruit" in clean:
+        # 2. Procedural construction (word-boundary matched, multi-word phrases prioritized)
+        clean = " ".join(concept.strip().lower().replace("_", " ").replace("-", " ").split())
+        m = self._matches_word_phrase
+        if any(m(clean, p) for p in ("electric bulb", "light bulb", "incandescent bulb", "lamp bulb", "lightbulb", "bulb")):
+            return self._build_electric_bulb(concept)
+        elif any(m(clean, p) for p in ("candle", "wax candle", "birthday candle")):
+            return self._build_candle(concept)
+        elif any(m(clean, p) for p in ("electric motor", "induction motor", "ac motor", "electromotor", "drive motor", "motor")):
+            return self._build_electric_motor(concept)
+        elif any(m(clean, p) for p in ("wind turbine", "wind generator", "wind mill", "windmill", "renewable energy turbine")):
+            return self._build_wind_turbine(concept)
+        elif any(m(clean, p) for p in ("desk fan", "table fan", "electric fan", "cooling fan", "ceiling fan", "fan")):
+            return self._build_fan(concept)
+        elif any(m(clean, p) for p in ("desk lamp", "table lamp", "reading lamp", "study light", "task light", "lamp")):
+            return self._build_desk_lamp(concept)
+        elif any(m(clean, p) for p in ("kitty cat", "domestic cat", "cat", "kitty", "kitten", "feline")):
+            return self._build_cat(concept)
+        elif m(clean, "apple") or m(clean, "fruit"):
             return self._build_apple(concept)
-        elif "chair" in clean or "seat" in clean:
+        elif m(clean, "chair") or m(clean, "seat") or m(clean, "armchair") or m(clean, "stool"):
             return self._build_chair(concept)
-        elif "car" in clean or "vehicle" in clean or "automobile" in clean:
+        elif any(m(clean, p) for p in ("sports car", "race car", "car", "vehicle", "automobile", "sedan", "suv", "truck", "ferrari")):
             return self._build_car(concept)
-        elif "tree" in clean or "plant" in clean:
+        elif m(clean, "tree") or m(clean, "plant") or m(clean, "oak") or m(clean, "pine"):
             return self._build_tree(concept)
-        elif "cup" in clean or "mug" in clean or "coffee" in clean:
+        elif any(m(clean, p) for p in ("coffee mug", "coffee cup", "tea cup", "cup", "mug")):
             return self._build_cup(concept)
-        elif "book" in clean or "manual" in clean or "notebook" in clean:
+        elif any(m(clean, p) for p in ("book", "manual", "notebook", "textbook")):
             return self._build_book(concept)
-        elif "dog" in clean or "puppy" in clean or "hound" in clean:
+        elif any(m(clean, p) for p in ("dog", "puppy", "puppies", "doggy", "hound", "canine")):
             return self._build_dog(concept)
-        elif "person" in clean or "human" in clean or "avatar" in clean or "man" in clean or "woman" in clean:
+        elif any(m(clean, p) for p in ("person", "human", "avatar", "man", "woman")):
             return self._build_person(concept)
-        elif "steel ball" in clean or "steel_ball" in clean or "jojo" in clean or "gyro" in clean:
+        elif any(m(clean, p) for p in ("steel ball", "jojo", "gyro")):
             return self._build_steel_ball(concept)
         else:
             return self._build_generic_fallback(concept)
@@ -223,6 +243,7 @@ class OrdinaryObject3DBuilder:
             name="stem_node",
             mesh=stem,
             position=np.array([0.0, 0.57, 0.0], dtype=np.float32),
+            metadata={"skip_color_tint": True},
         )
         root.add_child(stem_node)
 
@@ -264,6 +285,7 @@ class OrdinaryObject3DBuilder:
                 0.0,
                 math.radians(28),
             ], dtype=np.float32),
+            metadata={"skip_color_tint": True},
         )
         root.add_child(leaf_node)
 
@@ -287,6 +309,7 @@ class OrdinaryObject3DBuilder:
                 math.radians(118),
             ], dtype=np.float32),
             scale=np.array([0.72, 1.0, 0.72], dtype=np.float32),
+            metadata={"skip_color_tint": True},
         )
         root.add_child(vein_node)
 
@@ -436,7 +459,7 @@ class OrdinaryObject3DBuilder:
         root.add_child(ModelNode3D(name="neck_node", mesh=neck, position=np.array([0.48, 0.28, 0.0], dtype=np.float32), rotation=np.array([0.0, 0.0, math.radians(-35)], dtype=np.float32)))
 
         head = create_uv_sphere(radius=0.26, lat_segs=8, lon_segs=10, color=fur_color, name="head")
-        root.add_child(ModelNode3D(name="head_node", mesh=head, position=np.array([0.65, 0.52, 0.0], dtype=np.float32)))
+        root.add_child(ModelNode3D(name="head_node", mesh=head, position=np.array([0.65, 0.52, 0.0], dtype=np.float32), metadata={"anim_role": "head"}))
 
         # Snout / muzzle
         snout = create_box(width=0.24, height=0.15, depth=0.18, color=(40, 90, 150), name="snout")
@@ -450,7 +473,7 @@ class OrdinaryObject3DBuilder:
 
         # Wagging tail
         tail = create_cylinder(radius_top=0.03, radius_bottom=0.06, height=0.45, segs=6, color=fur_color, name="tail")
-        tail_node = ModelNode3D(name="tail_node", mesh=tail, position=np.array([-0.52, 0.15, 0.0], dtype=np.float32), rotation=np.array([0.0, 0.0, math.radians(45)], dtype=np.float32))
+        tail_node = ModelNode3D(name="tail_node", mesh=tail, position=np.array([-0.52, 0.15, 0.0], dtype=np.float32), rotation=np.array([0.0, 0.0, math.radians(45)], dtype=np.float32), metadata={"anim_role": "tail"})
         root.add_child(tail_node)
 
         def _anim(m: Model3D, t: float):
@@ -694,5 +717,530 @@ class OrdinaryObject3DBuilder:
             animation_fn=_anim,
             description="Gyro Zeppeli's Emerald-Green Engraved Metallic Steel Ball",
             metadata={"easter_egg": "jojo_steel_ball", "spin_accelerating": True},
+        )
+
+    def _build_electric_bulb(self, concept: str) -> Model3D:
+        """Constructs an incandescent electric bulb with translucent dome, screw base, and filament."""
+        root = ModelNode3D(name="electric_bulb_root")
+
+        glass_col = (245, 232, 210)
+        dome = create_uv_sphere(radius=0.44, lat_segs=18, lon_segs=24, color=glass_col, name="bulb_dome")
+        dome.material = Material3D(
+            diffuse_color=glass_col,
+            opacity=0.42,
+            roughness=0.14,
+            specular_coeff=0.65,
+            shininess=48.0,
+            double_sided=True,
+        )
+        root.add_child(ModelNode3D(
+            name="bulb_dome_node",
+            mesh=dome,
+            position=np.array([0.0, 0.24, 0.0], dtype=np.float32),
+            metadata={"glow_role": "glass"},
+        ))
+
+        neck = create_cylinder(radius_top=0.30, radius_bottom=0.20, height=0.24, segs=18, color=glass_col, name="bulb_neck")
+        neck.material = Material3D(
+            diffuse_color=glass_col,
+            opacity=0.42,
+            roughness=0.14,
+            specular_coeff=0.65,
+            shininess=48.0,
+            double_sided=True,
+        )
+        root.add_child(ModelNode3D(
+            name="bulb_neck_node",
+            mesh=neck,
+            position=np.array([0.0, -0.14, 0.0], dtype=np.float32),
+            metadata={"glow_role": "glass"},
+        ))
+
+        collar = create_cylinder(radius_top=0.21, radius_bottom=0.22, height=0.10, segs=18, color=(75, 165, 210), name="bulb_collar")
+        collar.material.metallic = 0.75
+        root.add_child(ModelNode3D(
+            name="bulb_collar_node",
+            mesh=collar,
+            position=np.array([0.0, -0.30, 0.0], dtype=np.float32),
+            metadata={"skip_color_tint": True},
+        ))
+
+        screw = create_cylinder(radius_top=0.19, radius_bottom=0.17, height=0.28, segs=18, color=(200, 195, 185), name="bulb_screw")
+        screw.material.metallic = 0.85
+        root.add_child(ModelNode3D(
+            name="bulb_screw_node",
+            mesh=screw,
+            position=np.array([0.0, -0.49, 0.0], dtype=np.float32),
+            metadata={"skip_color_tint": True},
+        ))
+
+        for idx, ry in enumerate((-0.40, -0.48, -0.56)):
+            rib = create_torus(ring_radius=0.192, tube_radius=0.02, ring_segs=18, tube_segs=6, color=(190, 185, 175), name=f"bulb_rib_{idx}")
+            rib.material.metallic = 0.85
+            root.add_child(ModelNode3D(
+                name=f"bulb_rib_node_{idx}",
+                mesh=rib,
+                position=np.array([0.0, ry, 0.0], dtype=np.float32),
+                metadata={"skip_color_tint": True},
+            ))
+
+        insulator = create_cylinder(radius_top=0.14, radius_bottom=0.08, height=0.07, segs=12, color=(40, 45, 55), name="bulb_insulator")
+        root.add_child(ModelNode3D(
+            name="bulb_insulator_node",
+            mesh=insulator,
+            position=np.array([0.0, -0.66, 0.0], dtype=np.float32),
+            metadata={"skip_color_tint": True},
+        ))
+
+        contact = create_uv_sphere(radius=0.06, lat_segs=8, lon_segs=10, color=(75, 165, 210), name="bulb_contact")
+        root.add_child(ModelNode3D(
+            name="bulb_contact_node",
+            mesh=contact,
+            position=np.array([0.0, -0.71, 0.0], dtype=np.float32),
+            metadata={"skip_color_tint": True},
+        ))
+
+        stem = create_cylinder(radius_top=0.04, radius_bottom=0.06, height=0.34, segs=10, color=(205, 215, 225), name="bulb_stem")
+        root.add_child(ModelNode3D(
+            name="bulb_stem_node",
+            mesh=stem,
+            position=np.array([0.0, -0.02, 0.0], dtype=np.float32),
+            metadata={"skip_color_tint": True},
+        ))
+
+        for side, sx, rz in (("l", -0.085, 0.28), ("r", 0.085, -0.28)):
+            lead = create_cylinder(radius_top=0.016, radius_bottom=0.016, height=0.34, segs=8, color=(120, 115, 110), name=f"bulb_lead_{side}")
+            root.add_child(ModelNode3D(
+                name=f"bulb_lead_{side}_node",
+                mesh=lead,
+                position=np.array([sx, 0.20, 0.0], dtype=np.float32),
+                rotation=np.array([0.0, 0.0, rz], dtype=np.float32),
+                metadata={"skip_color_tint": True},
+            ))
+
+        # Arched tungsten filament
+        filament_bar = create_torus(ring_radius=0.13, tube_radius=0.018, ring_segs=18, tube_segs=6, color=(40, 165, 245), name="bulb_filament")
+        filament_bar.material.ambient_coeff = 0.45
+        root.add_child(ModelNode3D(
+            name="bulb_filament_node",
+            mesh=filament_bar,
+            position=np.array([0.0, 0.34, 0.0], dtype=np.float32),
+            rotation=np.array([math.radians(90), 0.0, 0.0], dtype=np.float32),
+            metadata={"glow_role": "filament", "skip_color_tint": True},
+        ))
+
+        return Model3D(
+            concept=concept,
+            root=root,
+            category="3D_OBJECT",
+            description="Procedural 3D Electric Bulb with Translucent Dome, Screw Base, and Filament",
+        )
+
+    def _build_candle(self, concept: str) -> Model3D:
+        """Constructs a wax candle with wick and extinguishable teardrop flame."""
+        root = ModelNode3D(name="candle_root")
+
+        wax = create_cylinder(radius_top=0.24, radius_bottom=0.26, height=0.90, segs=18, color=(205, 232, 245), name="candle_body")
+        root.add_child(ModelNode3D(
+            name="candle_body_node",
+            mesh=wax,
+            position=np.array([0.0, -0.10, 0.0], dtype=np.float32),
+        ))
+
+        rim = create_torus(ring_radius=0.22, tube_radius=0.032, ring_segs=18, tube_segs=6, color=(215, 240, 250), name="candle_rim")
+        root.add_child(ModelNode3D(
+            name="candle_rim_node",
+            mesh=rim,
+            position=np.array([0.0, 0.35, 0.0], dtype=np.float32),
+        ))
+
+        wick = create_cylinder(radius_top=0.014, radius_bottom=0.018, height=0.14, segs=8, color=(35, 35, 45), name="candle_wick")
+        root.add_child(ModelNode3D(
+            name="candle_wick_node",
+            mesh=wick,
+            position=np.array([0.0, 0.41, 0.0], dtype=np.float32),
+            metadata={"skip_color_tint": True},
+        ))
+
+        flame_pivot = ModelNode3D(
+            name="candle_flame_p0",
+            position=np.array([0.0, 0.56, 0.0], dtype=np.float32),
+            metadata={"anim_role": "flame", "glow_role": "filament", "skip_color_tint": True},
+        )
+        outer_flame = create_uv_sphere(radius=0.085, lat_segs=10, lon_segs=12, color=(40, 175, 255), name="candle_flame_outer")
+        outer_flame.vertices[:, 1] *= 1.85
+        top_mask = outer_flame.vertices[:, 1] > 0.0
+        outer_flame.vertices[top_mask, 0] *= 0.65
+        outer_flame.vertices[top_mask, 2] *= 0.65
+        outer_flame.compute_face_normals()
+        flame_pivot.add_child(ModelNode3D(
+            name="candle_flame_outer_node",
+            mesh=outer_flame,
+            metadata={"glow_role": "filament", "skip_color_tint": True},
+        ))
+
+        inner_flame = create_uv_sphere(radius=0.042, lat_segs=8, lon_segs=10, color=(160, 240, 255), name="candle_flame_inner")
+        inner_flame.vertices[:, 1] *= 1.5
+        inner_flame.compute_face_normals()
+        flame_pivot.add_child(ModelNode3D(
+            name="candle_flame_inner_node",
+            mesh=inner_flame,
+            position=np.array([0.0, -0.02, 0.0], dtype=np.float32),
+            metadata={"glow_role": "filament", "skip_color_tint": True},
+        ))
+        root.add_child(flame_pivot)
+
+        return Model3D(
+            concept=concept,
+            root=root,
+            category="3D_OBJECT",
+            description="Procedural 3D Wax Candle with Articulated Flame",
+        )
+
+    def _build_electric_motor(self, concept: str) -> Model3D:
+        """Constructs an electric motor with stationary stator/jbox/LED and spinning rotor shaft."""
+        root = ModelNode3D(name="electric_motor_root")
+
+        stator = create_cylinder(radius_top=0.42, radius_bottom=0.42, height=0.84, segs=18, color=(180, 115, 55), name="stator_frame")
+        stator.material.metallic = 0.55
+        root.add_child(ModelNode3D(
+            name="stator_node",
+            mesh=stator,
+            rotation=np.array([math.radians(90), 0.0, 0.0], dtype=np.float32),
+        ))
+
+        for idx, z_off in enumerate((-0.26, 0.0, 0.26)):
+            fin = create_torus(ring_radius=0.43, tube_radius=0.025, ring_segs=20, tube_segs=6, color=(155, 95, 45), name=f"stator_fin_{idx}")
+            root.add_child(ModelNode3D(
+                name=f"stator_fin_node_{idx}",
+                mesh=fin,
+                position=np.array([0.0, 0.0, z_off], dtype=np.float32),
+                rotation=np.array([math.radians(90), 0.0, 0.0], dtype=np.float32),
+            ))
+
+        for fx in (-0.30, 0.30):
+            foot = create_box(width=0.14, height=0.10, depth=0.68, color=(80, 85, 95), name="motor_foot")
+            root.add_child(ModelNode3D(
+                name=f"motor_foot_{fx}",
+                mesh=foot,
+                position=np.array([fx, -0.44, 0.0], dtype=np.float32),
+                metadata={"skip_color_tint": True},
+            ))
+
+        jbox = create_box(width=0.28, height=0.18, depth=0.28, color=(140, 90, 45), name="junction_box")
+        root.add_child(ModelNode3D(
+            name="jbox_node",
+            mesh=jbox,
+            position=np.array([0.0, 0.46, 0.0], dtype=np.float32),
+        ))
+
+        led = create_uv_sphere(radius=0.055, lat_segs=8, lon_segs=10, color=(45, 130, 45), name="motor_led")
+        root.add_child(ModelNode3D(
+            name="motor_led_node",
+            mesh=led,
+            position=np.array([0.0, 0.56, 0.09], dtype=np.float32),
+            metadata={"glow_role": "indicator", "skip_color_tint": True},
+        ))
+
+        rotor_pivot = ModelNode3D(
+            name="rotor_pivot",
+            position=np.array([0.0, 0.0, 0.0], dtype=np.float32),
+            metadata={"anim_role": "rotor", "spin_axis": "z"},
+        )
+        shaft = create_cylinder(radius_top=0.08, radius_bottom=0.08, height=1.38, segs=14, color=(205, 205, 215), name="rotor_shaft")
+        shaft.material.metallic = 0.85
+        rotor_pivot.add_child(ModelNode3D(
+            name="shaft_node",
+            mesh=shaft,
+            rotation=np.array([math.radians(90), 0.0, 0.0], dtype=np.float32),
+            metadata={"skip_color_tint": True},
+        ))
+
+        pulley = create_cylinder(radius_top=0.19, radius_bottom=0.19, height=0.10, segs=14, color=(175, 180, 190), name="rotor_pulley")
+        rotor_pivot.add_child(ModelNode3D(
+            name="pulley_node",
+            mesh=pulley,
+            position=np.array([0.0, 0.0, 0.58], dtype=np.float32),
+            rotation=np.array([math.radians(90), 0.0, 0.0], dtype=np.float32),
+            metadata={"skip_color_tint": True},
+        ))
+        for b_idx, angle in enumerate((0.0, math.pi * 0.5)):
+            vane = create_box(width=0.44, height=0.06, depth=0.05, color=(65, 175, 235), name=f"rotor_vane_{b_idx}")
+            rotor_pivot.add_child(ModelNode3D(
+                name=f"rotor_vane_node_{b_idx}",
+                mesh=vane,
+                position=np.array([0.0, 0.0, 0.62], dtype=np.float32),
+                rotation=np.array([0.0, 0.0, angle], dtype=np.float32),
+                metadata={"skip_color_tint": True},
+            ))
+        root.add_child(rotor_pivot)
+
+        return Model3D(
+            concept=concept,
+            root=root,
+            category="TECHNICAL_ASSEMBLY",
+            description="Procedural 3D Electric Motor with Stationary Stator and Articulated Rotor",
+        )
+
+    def _build_wind_turbine(self, concept: str) -> Model3D:
+        """Constructs a wind turbine with stationary tower/nacelle and spinning 3-blade rotor."""
+        root = ModelNode3D(name="wind_turbine_root")
+
+        base_pad = create_cylinder(radius_top=0.35, radius_bottom=0.42, height=0.12, segs=16, color=(145, 150, 155), name="turbine_base")
+        root.add_child(ModelNode3D(
+            name="base_pad_node",
+            mesh=base_pad,
+            position=np.array([0.0, -1.20, 0.0], dtype=np.float32),
+            metadata={"skip_color_tint": True},
+        ))
+
+        tower = create_cylinder(radius_top=0.08, radius_bottom=0.14, height=2.40, segs=14, color=(235, 235, 238), name="tower_mast")
+        root.add_child(ModelNode3D(name="tower_node", mesh=tower))
+
+        nacelle = create_box(width=0.22, height=0.22, depth=0.55, color=(225, 228, 232), name="generator_nacelle")
+        root.add_child(ModelNode3D(
+            name="nacelle_node",
+            mesh=nacelle,
+            position=np.array([0.0, 1.25, 0.0], dtype=np.float32),
+        ))
+
+        rotor_pivot = ModelNode3D(
+            name="rotor_pivot",
+            position=np.array([0.0, 1.25, 0.35], dtype=np.float32),
+            metadata={"anim_role": "rotor", "spin_axis": "z"},
+        )
+        hub = create_uv_sphere(radius=0.13, lat_segs=10, lon_segs=12, color=(210, 215, 220), name="rotor_hub")
+        rotor_pivot.add_child(ModelNode3D(name="hub_node", mesh=hub, metadata={"skip_color_tint": True}))
+
+        for idx in range(3):
+            ang = idx * (2.0 * math.pi / 3.0)
+            arm = ModelNode3D(
+                name=f"blade_arm_{idx}",
+                rotation=np.array([0.0, 0.0, ang], dtype=np.float32),
+            )
+            blade = create_box(width=0.09, height=1.08, depth=0.025, color=(242, 244, 248), name=f"blade_{idx}")
+            arm.add_child(ModelNode3D(
+                name=f"blade_{idx}_node",
+                mesh=blade,
+                position=np.array([0.0, 0.56, 0.0], dtype=np.float32),
+            ))
+            rotor_pivot.add_child(arm)
+        root.add_child(rotor_pivot)
+
+        return Model3D(
+            concept=concept,
+            root=root,
+            category="TECHNICAL_ASSEMBLY",
+            description="Procedural 3D Wind Turbine with Stationary Tower and Spinning Rotor Blades",
+        )
+
+    def _build_fan(self, concept: str) -> Model3D:
+        """Constructs a desk fan with stationary guard cage and spinning 4-blade rotor."""
+        root = ModelNode3D(name="fan_root")
+
+        base = create_cylinder(radius_top=0.30, radius_bottom=0.33, height=0.08, segs=16, color=(75, 80, 95), name="fan_base")
+        root.add_child(ModelNode3D(name="fan_base_node", mesh=base))
+
+        neck = create_cylinder(radius_top=0.04, radius_bottom=0.048, height=0.68, segs=10, color=(155, 160, 170), name="fan_neck")
+        root.add_child(ModelNode3D(
+            name="fan_neck_node",
+            mesh=neck,
+            position=np.array([0.0, 0.36, 0.0], dtype=np.float32),
+            metadata={"skip_color_tint": True},
+        ))
+
+        cage = create_torus(ring_radius=0.49, tube_radius=0.03, ring_segs=24, tube_segs=6, color=(185, 190, 200), name="wire_cage_rim")
+        root.add_child(ModelNode3D(
+            name="fan_cage_node",
+            mesh=cage,
+            position=np.array([0.0, 0.80, 0.0], dtype=np.float32),
+            rotation=np.array([math.radians(90), 0.0, 0.0], dtype=np.float32),
+            metadata={"skip_color_tint": True},
+        ))
+
+        rotor_pivot = ModelNode3D(
+            name="rotor_pivot",
+            position=np.array([0.0, 0.80, 0.0], dtype=np.float32),
+            metadata={"anim_role": "rotor", "spin_axis": "z"},
+        )
+        hub = create_uv_sphere(radius=0.08, lat_segs=8, lon_segs=10, color=(95, 100, 115), name="fan_hub")
+        rotor_pivot.add_child(ModelNode3D(name="fan_hub_node", mesh=hub, metadata={"skip_color_tint": True}))
+
+        for idx in range(4):
+            ang = idx * (math.pi * 0.5)
+            arm = ModelNode3D(name=f"fan_blade_arm_{idx}", rotation=np.array([0.0, 0.0, ang], dtype=np.float32))
+            blade = create_box(width=0.11, height=0.38, depth=0.02, color=(220, 180, 75), name=f"fan_blade_{idx}")
+            arm.add_child(ModelNode3D(
+                name=f"fan_blade_{idx}_node",
+                mesh=blade,
+                position=np.array([0.0, 0.22, 0.0], dtype=np.float32),
+                rotation=np.array([0.0, 0.32, 0.0], dtype=np.float32),
+            ))
+            rotor_pivot.add_child(arm)
+        root.add_child(rotor_pivot)
+
+        return Model3D(
+            concept=concept,
+            root=root,
+            category="3D_OBJECT",
+            description="Procedural 3D Desk Fan with Protective Cage and Spinning Blades",
+        )
+
+    def _build_desk_lamp(self, concept: str) -> Model3D:
+        """Constructs a desk lamp with base, stem, reflector shade, and inner warm bulb."""
+        root = ModelNode3D(name="desk_lamp_root")
+
+        base = create_cylinder(radius_top=0.33, radius_bottom=0.36, height=0.07, segs=18, color=(70, 75, 90), name="lamp_base")
+        root.add_child(ModelNode3D(name="lamp_base_node", mesh=base))
+
+        stem = create_cylinder(radius_top=0.026, radius_bottom=0.03, height=0.88, segs=10, color=(185, 190, 200), name="gooseneck_stem")
+        root.add_child(ModelNode3D(
+            name="lamp_stem_node",
+            mesh=stem,
+            position=np.array([0.0, 0.44, 0.0], dtype=np.float32),
+            metadata={"skip_color_tint": True},
+        ))
+
+        shade = create_cylinder(radius_top=0.13, radius_bottom=0.32, height=0.36, segs=18, color=(190, 125, 60), name="lamp_shade")
+        shade.material.double_sided = True
+        shade_node = ModelNode3D(
+            name="lamp_shade_node",
+            mesh=shade,
+            position=np.array([0.0, 0.92, 0.12], dtype=np.float32),
+            rotation=np.array([0.40, 0.0, 0.0], dtype=np.float32),
+            metadata={"glow_role": "glass"},
+        )
+        bulb = create_uv_sphere(radius=0.11, lat_segs=10, lon_segs=12, color=(175, 225, 245), name="lamp_bulb")
+        shade_node.add_child(ModelNode3D(
+            name="lamp_bulb_node",
+            mesh=bulb,
+            position=np.array([0.0, -0.06, 0.0], dtype=np.float32),
+            metadata={"glow_role": "filament", "skip_color_tint": True},
+        ))
+        root.add_child(shade_node)
+
+        return Model3D(
+            concept=concept,
+            root=root,
+            category="3D_OBJECT",
+            description="Procedural 3D Desk Lamp with Reflector Shade and Inner Bulb",
+        )
+
+    def _build_cat(self, concept: str) -> Model3D:
+        """Constructs an articulated 3D cat with head, ears, eyes, paws, and wagging tail."""
+        root = ModelNode3D(name="cat_root")
+        fur_color = (55, 135, 220)   # Ginger orange (BGR)
+        belly_color = (195, 235, 250)
+
+        torso = create_uv_sphere(radius=0.32, lat_segs=14, lon_segs=18, color=fur_color, name="cat_torso")
+        torso.vertices[:, 0] *= 0.88
+        torso.vertices[:, 1] *= 0.82
+        torso.vertices[:, 2] *= 1.45
+        torso.compute_face_normals()
+        root.add_child(ModelNode3D(name="cat_torso_node", mesh=torso, position=np.array([0.0, 0.02, -0.02], dtype=np.float32)))
+
+        chest = create_uv_sphere(radius=0.20, lat_segs=10, lon_segs=12, color=belly_color, name="cat_chest")
+        chest.vertices[:, 0] *= 0.85
+        chest.vertices[:, 1] *= 0.90
+        chest.vertices[:, 2] *= 0.70
+        chest.compute_face_normals()
+        root.add_child(ModelNode3D(
+            name="cat_chest_node",
+            mesh=chest,
+            position=np.array([0.0, -0.02, 0.28], dtype=np.float32),
+            metadata={"skip_color_tint": True},
+        ))
+
+        for idx, (lx, lz) in enumerate(((-0.17, 0.24), (0.17, 0.24), (-0.17, -0.26), (0.17, -0.26))):
+            leg = create_cylinder(radius_top=0.072, radius_bottom=0.058, height=0.36, segs=10, color=fur_color, name=f"cat_leg_{idx}")
+            root.add_child(ModelNode3D(name=f"cat_leg_{idx}_node", mesh=leg, position=np.array([lx, -0.24, lz], dtype=np.float32)))
+            paw = create_uv_sphere(radius=0.068, lat_segs=8, lon_segs=10, color=belly_color, name=f"cat_paw_{idx}")
+            paw.vertices[:, 1] *= 0.65
+            paw.compute_face_normals()
+            root.add_child(ModelNode3D(
+                name=f"cat_paw_{idx}_node",
+                mesh=paw,
+                position=np.array([lx, -0.42, lz + 0.02], dtype=np.float32),
+                metadata={"skip_color_tint": True},
+            ))
+
+        head_group = ModelNode3D(
+            name="cat_head_p0",
+            position=np.array([0.0, 0.25, 0.42], dtype=np.float32),
+            metadata={"anim_role": "head"},
+        )
+        cranium = create_uv_sphere(radius=0.23, lat_segs=12, lon_segs=16, color=fur_color, name="cat_cranium")
+        head_group.add_child(ModelNode3D(name="cat_cranium_node", mesh=cranium))
+
+        snout = create_uv_sphere(radius=0.10, lat_segs=8, lon_segs=10, color=belly_color, name="cat_snout")
+        head_group.add_child(ModelNode3D(
+            name="cat_snout_node",
+            mesh=snout,
+            position=np.array([0.0, -0.05, 0.19], dtype=np.float32),
+            metadata={"skip_color_tint": True},
+        ))
+
+        nose = create_uv_sphere(radius=0.036, lat_segs=6, lon_segs=8, color=(140, 80, 240), name="cat_nose")
+        head_group.add_child(ModelNode3D(
+            name="cat_nose_node",
+            mesh=nose,
+            position=np.array([0.0, -0.02, 0.28], dtype=np.float32),
+            metadata={"skip_color_tint": True},
+        ))
+
+        for side, ex in (("l", -0.085), ("r", 0.085)):
+            eye = create_uv_sphere(radius=0.034, lat_segs=6, lon_segs=8, color=(30, 30, 40), name=f"cat_eye_{side}")
+            head_group.add_child(ModelNode3D(
+                name=f"cat_eye_{side}_node",
+                mesh=eye,
+                position=np.array([ex, 0.05, 0.20], dtype=np.float32),
+                metadata={"skip_color_tint": True},
+            ))
+
+        for side, ex, rz in (("l", -0.13, 0.22), ("r", 0.13, -0.22)):
+            ear_node = ModelNode3D(
+                name=f"ear_{side}_p0",
+                position=np.array([ex, 0.19, 0.02], dtype=np.float32),
+                rotation=np.array([0.0, 0.0, rz], dtype=np.float32),
+                metadata={"anim_role": "ear"},
+            )
+            ear_outer = create_cylinder(radius_top=0.005, radius_bottom=0.075, height=0.17, segs=10, color=fur_color, name=f"ear_{side}_outer")
+            ear_node.add_child(ModelNode3D(name=f"ear_{side}_outer_node", mesh=ear_outer))
+            ear_inner = create_cylinder(radius_top=0.003, radius_bottom=0.042, height=0.11, segs=8, color=(175, 165, 250), name=f"ear_{side}_inner")
+            ear_node.add_child(ModelNode3D(
+                name=f"ear_{side}_inner_node",
+                mesh=ear_inner,
+                position=np.array([0.0, -0.01, 0.03], dtype=np.float32),
+                metadata={"skip_color_tint": True},
+            ))
+            head_group.add_child(ear_node)
+        root.add_child(head_group)
+
+        tail_group = ModelNode3D(
+            name="cat_tail_p0",
+            position=np.array([0.0, 0.08, -0.44], dtype=np.float32),
+            metadata={"anim_role": "tail"},
+        )
+        tail_seg1 = create_cylinder(radius_top=0.042, radius_bottom=0.048, height=0.26, segs=8, color=fur_color, name="cat_tail_seg1")
+        tail_group.add_child(ModelNode3D(
+            name="cat_tail_seg1_node",
+            mesh=tail_seg1,
+            position=np.array([0.0, 0.06, -0.10], dtype=np.float32),
+            rotation=np.array([math.radians(-65), 0.0, 0.0], dtype=np.float32),
+        ))
+        tail_seg2 = create_cylinder(radius_top=0.032, radius_bottom=0.042, height=0.28, segs=8, color=fur_color, name="cat_tail_seg2")
+        tail_group.add_child(ModelNode3D(
+            name="cat_tail_seg2_node",
+            mesh=tail_seg2,
+            position=np.array([0.0, 0.24, -0.22], dtype=np.float32),
+            rotation=np.array([math.radians(15), 0.0, 0.0], dtype=np.float32),
+        ))
+        root.add_child(tail_group)
+
+        return Model3D(
+            concept=concept,
+            root=root,
+            category="3D_OBJECT",
+            description="Procedural Articulated 3D Cat with Head, Ears, and Wagging Tail",
         )
 

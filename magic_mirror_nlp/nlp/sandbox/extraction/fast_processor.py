@@ -61,7 +61,7 @@ _FILLER_PREFIX_RE = re.compile(
 )
 _QUESTION_PREFIX_RE = re.compile(r"^(?:can you|could you|would you)\b", re.IGNORECASE)
 _DISALLOWED_TOKEN_RE = re.compile(
-    r"\b(it|this|that|these|those|not|don't|do not|but|and|or|then|left|right|above|below|beside|behind|between)\b",
+    r"\b(it|its|this|that|these|those|not|don't|do not|but|and|or|then|left|right|above|below|beside|behind|between)\b",
     re.IGNORECASE,
 )
 _FOLLOWUP_DISALLOWED_RE = re.compile(
@@ -81,11 +81,15 @@ _EXISTENTIAL_ANCHOR_RE = re.compile(
     re.IGNORECASE,
 )
 _EXPLICIT_ANIM_RE = re.compile(
-    r"^(?P<anim>rotate|spin|orbit|bounce|fall|hover|pulse|swing|shake|flip)\s+(?:(?:a|an|the)\s+)?(?P<body>.+?)[.!?]?$",
+    r"^(?P<anim>rotate|spin|orbit|bounce|fall|hover|pulse|swing|shake|flip|"
+    r"glow|illuminate|shine|brighten|float|levitate|jump|hop|leap|wobble|jiggle|tilt|rock|breathe|sigh|play|wag|frisk|dance|perform)"
+    r"\s+(?:(?:a|an|the)\s+)?(?P<body>.+?)[.!?]?$",
     re.IGNORECASE,
 )
 _MAKE_ANIM_RE = re.compile(
-    r"^make\s+(?:(?:a|an|the)\s+)?(?P<body>.+?)\s+(?P<anim>rotate|spin|orbit|bounce|fall|hover|pulse|swing|shake|flip|run|stand|stop)[.!?]?$",
+    r"^make\s+(?:(?:a|an|the)\s+)?(?P<body>.+?)\s+"
+    r"(?P<anim>rotate|spin|orbit|bounce|fall|hover|pulse|swing|shake|flip|run|stand|stop|"
+    r"glow|illuminate|shine|brighten|float|levitate|jump|hop|leap|wobble|jiggle|tilt|rock|breathe|sigh|play|wag|frisk|dance|perform)[.!?]?$",
     re.IGNORECASE,
 )
 _COLOR_UPDATE_RE = re.compile(
@@ -109,7 +113,109 @@ _ANIM_MAP = {
     "stop": "stop",
     "pause": "pause",
     "resume": "resume",
+    "glow": "glowing",
+    "illuminate": "glowing",
+    "light up": "glowing",
+    "shine": "glowing",
+    "brighten": "glowing",
+    "float": "floating",
+    "levitate": "floating",
+    "jump": "jumping",
+    "hop": "jumping",
+    "leap": "jumping",
+    "wobble": "wobbling",
+    "jiggle": "wobbling",
+    "tilt": "wobbling",
+    "rock": "wobbling",
+    "breathe": "breathing",
+    "sigh": "breathing",
+    "play": "playing",
+    "wag": "playing",
+    "frisk": "playing",
+    "dance": "playing",
+    "perform": "playing",
+    "operate": "operate",
 }
+_EXTENDED_ANIM_WORDS = (
+    "rotate|spin|orbit|bounce|fall|hover|pulse|swing|shake|flip|run|stand|stop|"
+    "glow|illuminate|shine|brighten|float|levitate|jump|hop|leap|wobble|jiggle|tilt|rock|breathe|sigh|play|wag|frisk|dance|perform|operate"
+)
+_START_ANIM_WORDS = (
+    "rotate|rotating|spin|spinning|orbit|orbiting|bounce|bouncing|fall|falling|"
+    "hover|hovering|pulse|pulsing|swing|swinging|shake|shaking|flip|flipping|"
+    "glow|glowing|illuminate|illuminating|shine|shining|brighten|brightening|"
+    "float|floating|levitate|levitating|jump|jumping|hop|hopping|leap|leaping|"
+    "wobble|wobbling|jiggle|jiggling|tilt|tilting|rock|rocking|"
+    "breathe|breathing|sigh|sighing|play|playing|wag|wagging|frisk|dance|dancing|perform|operate|operating"
+)
+_POWER_SIZE_GUARD_RE = re.compile(
+    r"\b(?:not|don't|do not|never|but|and|or|then|left|right|around)\b|,",
+    re.IGNORECASE,
+)
+_DEICTIC_REFS = frozenset({"it", "this", "that", "these", "those", "one", "this one", "that one"})
+_START_ANIM_GUARD_RE = re.compile(
+    rf"^(?:(?:the\s+)?(?:animation|animating)|(?:{_START_ANIM_WORDS})(?:\s+.*)?)$",
+    re.IGNORECASE,
+)
+_BARE_POWER_RE = re.compile(
+    r"^(?:(?:turn|switch|power)\s+(?P<state1>on|off)|"
+    r"(?:turn|switch|power)\s+(?P<ref1>it|this|that)\s+(?P<state2>on|off)|"
+    r"(?:turn|switch|power)\s+(?P<state3>on|off)\s+(?P<ref2>it|this|that)|"
+    r"light\s+up(?:\s+(?P<ref3>it|this|that))?|"
+    r"light\s+(?P<ref4>it|this|that)\s+up|"
+    r"shut\s+(?:off|down)(?:\s+(?P<ref5>it|this|that))?|"
+    r"shut\s+(?P<ref6>it|this|that)\s+(?:off|down)|"
+    r"start(?:\s+(?P<ref7>it|this|that))?)$",
+    re.IGNORECASE,
+)
+_POWER_NAMED_PATTERNS = (
+    (re.compile(r"^(?:turn|switch|power)\s+(?P<state>on|off)\s+(?P<target>.+)$", re.IGNORECASE), None),
+    (re.compile(r"^(?:turn|switch|power)\s+(?P<target>.+?)\s+(?P<state>on|off)$", re.IGNORECASE), None),
+    (re.compile(r"^light\s+up\s+(?P<target>.+)$", re.IGNORECASE), "on"),
+    (re.compile(r"^light\s+(?P<target>.+?)\s+up$", re.IGNORECASE), "on"),
+    (re.compile(r"^shut\s+(?:off|down)\s+(?P<target>.+)$", re.IGNORECASE), "off"),
+    (re.compile(r"^shut\s+(?P<target>.+?)\s+(?:off|down)$", re.IGNORECASE), "off"),
+    (re.compile(r"^start\s+(?P<target>.+)$", re.IGNORECASE), "on"),
+)
+_BARE_SIZE_PATTERNS = (
+    (re.compile(r"^(?:make\s+(?P<ref>it|this|that)\s+)?(?:bigger|larger)$", re.IGNORECASE), "bigger"),
+    (re.compile(r"^(?:enlarge|grow|scale\s+up)(?:\s+(?P<ref>it|this|that))?$", re.IGNORECASE), "bigger"),
+    (re.compile(r"^scale\s+(?P<ref>it|this|that)\s+up$", re.IGNORECASE), "bigger"),
+    (re.compile(r"^increase\s+(?:(?:the|its)\s+)?size$", re.IGNORECASE), "bigger"),
+    (re.compile(r"^(?:make\s+(?P<ref>it|this|that)\s+)?smaller$", re.IGNORECASE), "smaller"),
+    (re.compile(r"^(?:shrink|scale\s+down)(?:\s+(?P<ref>it|this|that))?$", re.IGNORECASE), "smaller"),
+    (re.compile(r"^scale\s+(?P<ref>it|this|that)\s+down$", re.IGNORECASE), "smaller"),
+    (re.compile(r"^(?:decrease|reduce)\s+(?:(?:the|its)\s+)?size$", re.IGNORECASE), "smaller"),
+    (re.compile(r"^(?:reset\s+(?:(?:the|its)\s+)?size|(?:normal|default|original)\s+size)$", re.IGNORECASE), "reset"),
+    (re.compile(r"^make\s+(?P<ref>it|this|that)\s+(?:normal|default|original)\s+size$", re.IGNORECASE), "reset"),
+)
+_SIZE_NAMED_PATTERNS = (
+    (re.compile(r"^make\s+(?P<target>.+?)\s+(?P<dir>bigger|larger)$", re.IGNORECASE), "bigger"),
+    (re.compile(r"^make\s+(?P<target>.+?)\s+smaller$", re.IGNORECASE), "smaller"),
+    (re.compile(r"^make\s+(?P<target>.+?)\s+(?:normal|default|original)\s+size$", re.IGNORECASE), "reset"),
+    (re.compile(r"^(?:enlarge|grow)\s+(?P<target>.+?)$", re.IGNORECASE), "bigger"),
+    (re.compile(r"^shrink\s+(?P<target>.+?)$", re.IGNORECASE), "smaller"),
+    (re.compile(r"^scale\s+up\s+(?P<target>.+?)$", re.IGNORECASE), "bigger"),
+    (re.compile(r"^scale\s+(?P<target>.+?)\s+up$", re.IGNORECASE), "bigger"),
+    (re.compile(r"^scale\s+down\s+(?P<target>.+?)$", re.IGNORECASE), "smaller"),
+    (re.compile(r"^scale\s+(?P<target>.+?)\s+down$", re.IGNORECASE), "smaller"),
+    (re.compile(r"^increase\s+(?:the\s+)?size\s+of\s+(?P<target>.+?)$", re.IGNORECASE), "bigger"),
+    (re.compile(r"^(?:decrease|reduce)\s+(?:the\s+)?size\s+of\s+(?P<target>.+?)$", re.IGNORECASE), "smaller"),
+    (re.compile(r"^reset\s+(?:the\s+)?size\s+of\s+(?P<target>.+?)$", re.IGNORECASE), "reset"),
+    (re.compile(r"^reset\s+(?P<target>.+?)\s+size$", re.IGNORECASE), "reset"),
+)
+_SPEED_NAMED_PATTERNS = (
+    (re.compile(r"^(?:make|set)\s+(?P<target>.+?)\s+(?:faster|quicker)$", re.IGNORECASE), "faster"),
+    (re.compile(r"^(?:make|set)\s+(?P<target>.+?)\s+slower$", re.IGNORECASE), "slower"),
+    (re.compile(r"^speed\s+up\s+(?P<target>.+?)$", re.IGNORECASE), "faster"),
+    (re.compile(r"^speed\s+(?P<target>.+?)\s+up$", re.IGNORECASE), "faster"),
+    (re.compile(r"^slow\s+down\s+(?P<target>.+?)$", re.IGNORECASE), "slower"),
+    (re.compile(r"^slow\s+(?P<target>.+?)\s+down$", re.IGNORECASE), "slower"),
+)
+_FOLLOWUP_START_ANIM_RE = re.compile(
+    rf"^start\s+(?:(?:the\s+)?(?P<ctrl>animation|animating)|(?P<anim>{_START_ANIM_WORDS}))$",
+    re.IGNORECASE,
+)
 _COLORS = {"red", "blue", "green", "yellow", "black", "white", "orange", "purple", "pink", "brown", "gray", "grey"}
 _COMPOUND_COLOR_CONCEPTS = frozenset({
     "black hole",
@@ -161,16 +267,18 @@ _FOLLOWUP_ANCHORS = {
 _SORTED_FOLLOWUP_ANCHORS = sorted(_FOLLOWUP_ANCHORS.items(), key=lambda item: len(item[0]), reverse=True)
 _FOLLOWUP_ANCHOR_OPTION_RE = "|".join(re.escape(k) for k, _ in _SORTED_FOLLOWUP_ANCHORS)
 _FOLLOWUP_ANIM_MAKE_RE = re.compile(
-    r"^make\s+(?P<ref>it|this|that)\s+(?P<anim>rotate|spin|orbit|bounce|fall|hover|pulse|swing|shake|flip|run|stand|stop)"
+    rf"^make\s+(?P<ref>it|this|that)\s+(?P<anim>{_EXTENDED_ANIM_WORDS})"
     r"(?:\s+(?P<mod>faster|slower))?$",
     re.IGNORECASE,
 )
 _FOLLOWUP_ANIM_ANIMATE_RE = re.compile(
-    r"^animate\s+(?P<ref>it|this|that)\s+to\s+(?P<anim>rotate|spin|orbit|bounce|fall|hover|pulse|swing|shake|flip|run|stand|stop|pause|resume)$",
+    rf"^animate\s+(?P<ref>it|this|that)\s+to\s+(?P<anim>{_EXTENDED_ANIM_WORDS}|pause|resume)$",
     re.IGNORECASE,
 )
 _FOLLOWUP_ANIM_VERB_RE = re.compile(
-    r"^(?P<anim>rotate|spin|orbit|bounce|fall|hover|pulse|swing|shake|flip|stop|pause|resume)\s+(?P<ref>it|this|that)$",
+    rf"^(?P<anim>rotate|spin|orbit|bounce|fall|hover|pulse|swing|shake|flip|stop|pause|resume|"
+    r"glow|illuminate|shine|brighten|float|levitate|jump|hop|leap|wobble|jiggle|tilt|rock|breathe|sigh|play|wag|frisk|dance|perform|operate)"
+    r"\s+(?P<ref>it|this|that)$",
     re.IGNORECASE,
 )
 _FOLLOWUP_ANIM_CONTROL_RE = re.compile(
@@ -178,7 +286,11 @@ _FOLLOWUP_ANIM_CONTROL_RE = re.compile(
     re.IGNORECASE,
 )
 _FOLLOWUP_COLOR_RE = re.compile(
-    r"^(?:make|turn|color|change|update)\s+(?P<ref>it|this|that)\s+(?:to\s+)?"
+    r"^(?:make|turn|color|colour|change|update)\s+"
+    r"(?:(?:the\s+)?colou?r\s+of\s+(?P<ref1>it|this|that)|"
+    r"(?P<ref2>its|it's|it’s)|"
+    r"(?P<ref3>it|this|that)(?:['’]s)?(?:\s+colou?r)?)"
+    r"(?:\s+colou?r)?\s+(?:to\s+)?"
     r"(?P<color>red|blue|green|yellow|black|white|orange|purple|pink|brown|gray|grey)$",
     re.IGNORECASE,
 )
@@ -250,6 +362,130 @@ def _build_nlp_payload(
     }
 
 
+def _clean_named_target(raw_target: str) -> str | None:
+    target = re.sub(r"^(?:a|an|the|this|that)\s+", "", raw_target.strip().lower()).strip()
+    if not target or target in _DEICTIC_REFS:
+        return None
+    if _DISALLOWED_TOKEN_RE.search(target):
+        return None
+    if target in _ANIM_MAP or target in _ANIM_MAP.values():
+        return None
+    words = target.split()
+    if len(words) > 4 or words[0] in _DEICTIC_REFS:
+        return None
+    if not re.fullmatch(r"[a-z0-9]+(?: [a-z0-9]+){0,3}", target):
+        return None
+    return target
+
+
+def _parse_power_or_size_named(text_clean: str, work_text: str) -> dict | None:
+    work_norm = re.sub(r"[.!?]+$", "", work_text).strip()
+    if not work_norm or _POWER_SIZE_GUARD_RE.search(work_norm):
+        return None
+    if _BARE_POWER_RE.fullmatch(work_norm):
+        return None
+    for pat, _ in _BARE_SIZE_PATTERNS:
+        if pat.fullmatch(work_norm):
+            return None
+
+    # 1. Power On / Off on named objects (checked before DISALLOWED_TOKEN_RE & COLOR_UPDATE_RE)
+    for pat, fixed_state in _POWER_NAMED_PATTERNS:
+        m = pat.fullmatch(work_norm)
+        if not m:
+            continue
+        raw_target = m.group("target").strip()
+        if fixed_state == "on" and pat.pattern.startswith("^start"):
+            if _START_ANIM_GUARD_RE.fullmatch(raw_target):
+                m_obj = re.fullmatch(
+                    rf"(?P<anim>{_START_ANIM_WORDS})\s+(?:(?:a|an|the|this|that)\s+)?(?P<obj>.+)",
+                    raw_target,
+                    re.IGNORECASE,
+                )
+                if m_obj:
+                    obj_clean = _clean_named_target(m_obj.group("obj"))
+                    if obj_clean:
+                        anim_key = m_obj.group("anim").lower()
+                        anim_norm = anim_key if anim_key in _ANIM_MAP.values() else _ANIM_MAP.get(anim_key, anim_key)
+                        return _build_nlp_payload(
+                            text_clean,
+                            "instructing",
+                            obj_clean,
+                            relationships=[{
+                                "subject": obj_clean,
+                                "predicate": "animation",
+                                "object": anim_norm,
+                                "type": "action",
+                                "confidence": 1.0,
+                            }],
+                            explicit_info=[f"{obj_clean} {anim_norm}"],
+                        )
+                return None
+
+        target = _clean_named_target(raw_target)
+        if target is None:
+            return None
+        state_val = (fixed_state or m.group("state")).lower()
+        return _build_nlp_payload(
+            text_clean,
+            "instructing",
+            target,
+            relationships=[{
+                "subject": target,
+                "predicate": "power_state",
+                "object": state_val,
+                "type": "action",
+                "confidence": 1.0,
+            }],
+            explicit_info=[f"{target} power {state_val}"],
+        )
+
+    # 2. Size updates on named objects
+    for pat, size_val in _SIZE_NAMED_PATTERNS:
+        m = pat.fullmatch(work_norm)
+        if not m:
+            continue
+        target = _clean_named_target(m.group("target"))
+        if target is None:
+            return None
+        return _build_nlp_payload(
+            text_clean,
+            "instructing",
+            target,
+            relationships=[{
+                "subject": target,
+                "predicate": "size_change",
+                "object": size_val,
+                "type": "property",
+                "confidence": 1.0,
+            }],
+            explicit_info=[f"{target} size {size_val}"],
+        )
+
+    # 3. Speed updates on named objects
+    for pat, speed_val in _SPEED_NAMED_PATTERNS:
+        m = pat.fullmatch(work_norm)
+        if not m:
+            continue
+        target = _clean_named_target(m.group("target"))
+        if target is None:
+            return None
+        return _build_nlp_payload(
+            text_clean,
+            "instructing",
+            target,
+            relationships=[{
+                "subject": target,
+                "predicate": "speed_modifier",
+                "object": speed_val,
+                "type": "action",
+                "confidence": 1.0,
+            }],
+            explicit_info=[f"{target} {speed_val}"],
+        )
+
+    return None
+
+
 def parse_simple_command(text):
     """Parse single-object, literal commands at sub-millisecond speeds; return None when uncertain."""
     text_clean = text.strip()
@@ -268,6 +504,19 @@ def parse_simple_command(text):
         )
     work_text, _ = _strip_fillers(text_clean)
     if not work_text:
+        return None
+
+    power_or_size = _parse_power_or_size_named(text_clean, work_text)
+    if power_or_size is not None:
+        return power_or_size
+
+    # Guard bare "start <anim_verb>" / "start the animation" / bare power / bare size in stateless path
+    work_norm = re.sub(r"[.!?]+$", "", work_text).strip()
+    if (
+        _BARE_POWER_RE.fullmatch(work_norm)
+        or _FOLLOWUP_START_ANIM_RE.fullmatch(work_norm)
+        or any(pat.fullmatch(work_norm) for pat, _ in _BARE_SIZE_PATTERNS)
+    ):
         return None
 
     # Allow 'left'/'right' only inside explicit supported hand/palm anchors, never as standalone directions.
@@ -292,6 +541,9 @@ def parse_simple_command(text):
     elif m_color:
         verb = "update_color"
         body = m_color.group("body").strip().lower()
+        body = re.sub(r"^(?:the\s+)?colou?r\s+of\s+(?:(?:a|an|the)\s+)?", "", body, flags=re.IGNORECASE).strip()
+        body = re.sub(r"(?:['’]s?)?\s+colou?r$", "", body, flags=re.IGNORECASE).strip()
+        body = re.sub(r"^(?:a|an|the)\s+", "", body, flags=re.IGNORECASE).strip()
         explicit_color = m_color.group("color").strip().lower()
     elif m_make_anim:
         verb = "animate"
@@ -407,9 +659,17 @@ class FastProcessor:
         with self._state_lock:
             if state is not None:
                 work_text, _ = _strip_fillers(text_clean)
+                rels = state.get("semantic_graph", {}).get("relationships", [])
+                is_power_off = any(r.get("predicate") == "power_state" and r.get("object") == "off" for r in rels)
+                is_size_change = any(r.get("predicate") == "size_change" for r in rels)
+                is_speed_mod = any(r.get("predicate") == "speed_modifier" for r in rels)
                 if re.match(r"^(?:remove|delete|hide)\b", work_text, re.IGNORECASE):
                     self.active_concept = None
                     self.active_entity_id = None
+                elif is_power_off or is_size_change or is_speed_mod:
+                    if not self.active_concept or not self.active_entity_id:
+                        for ent in state.get("semantic_graph", {}).get("entities", []):
+                            ent["status"] = "existing_explicit"
                 else:
                     ent = state["semantic_graph"]["entities"][0]
                     self.active_entity_id = ent["id"]
@@ -421,22 +681,74 @@ class FastProcessor:
 
             work_text, _ = _strip_fillers(text_clean)
             work_text = re.sub(r"[.!?]+$", "", work_text).strip()
-            if not work_text or _FOLLOWUP_DISALLOWED_RE.search(work_text):
+            if not work_text or _FOLLOWUP_DISALLOWED_RE.search(work_text) or _POWER_SIZE_GUARD_RE.search(work_text):
                 return None
 
             concept = self.active_concept
             entity_id = self.active_entity_id
 
-            m_anim = (
-                _FOLLOWUP_ANIM_MAKE_RE.fullmatch(work_text)
-                or _FOLLOWUP_ANIM_ANIMATE_RE.fullmatch(work_text)
-                or _FOLLOWUP_ANIM_VERB_RE.fullmatch(work_text)
-                or _FOLLOWUP_ANIM_CONTROL_RE.fullmatch(work_text)
-            )
-            if m_anim:
-                anim_word = m_anim.group("anim").lower()
-                anim_val = _ANIM_MAP[anim_word]
-                ref = m_anim.groupdict().get("ref") or "it"
+            # Bare / deictic power follow-up ("turn it on", "turn off", "light it up", "start", "start it")
+            m_power = _BARE_POWER_RE.fullmatch(work_text)
+            if m_power:
+                gd = m_power.groupdict()
+                ref = (
+                    gd.get("ref1") or gd.get("ref2") or gd.get("ref3") or gd.get("ref4")
+                    or gd.get("ref5") or gd.get("ref6") or gd.get("ref7") or "it"
+                ).lower()
+                raw_state = gd.get("state1") or gd.get("state2") or gd.get("state3")
+                if raw_state:
+                    power_state = raw_state.lower()
+                elif work_text.lower().startswith("shut"):
+                    power_state = "off"
+                else:
+                    power_state = "on"
+                return _build_nlp_payload(
+                    text_clean,
+                    "instructing",
+                    concept,
+                    entity_id=entity_id,
+                    status="existing_explicit",
+                    relationships=[{
+                        "subject": entity_id,
+                        "predicate": "power_state",
+                        "object": power_state,
+                        "type": "action",
+                        "confidence": 1.0,
+                    }],
+                    explicit_info=[f"{concept} power {power_state}"],
+                    coreferences=[{"text_reference": ref, "resolved_entity": entity_id}],
+                )
+
+            # Bare / deictic size follow-up ("make it bigger", "smaller", "reset size")
+            for pat, size_val in _BARE_SIZE_PATTERNS:
+                m_sz = pat.fullmatch(work_text)
+                if m_sz:
+                    ref = (m_sz.groupdict().get("ref") or "it").lower()
+                    return _build_nlp_payload(
+                        text_clean,
+                        "instructing",
+                        concept,
+                        entity_id=entity_id,
+                        status="existing_explicit",
+                        relationships=[{
+                            "subject": entity_id,
+                            "predicate": "size_change",
+                            "object": size_val,
+                            "type": "property",
+                            "confidence": 1.0,
+                        }],
+                        explicit_info=[f"{concept} size {size_val}"],
+                        coreferences=[{"text_reference": ref, "resolved_entity": entity_id}],
+                    )
+
+            # "start spinning", "start glowing", "start the animation"
+            m_start_anim = _FOLLOWUP_START_ANIM_RE.fullmatch(work_text)
+            if m_start_anim:
+                if m_start_anim.group("ctrl"):
+                    anim_val = "resume"
+                else:
+                    anim_key = m_start_anim.group("anim").lower()
+                    anim_val = anim_key if anim_key in _ANIM_MAP.values() else _ANIM_MAP.get(anim_key, anim_key)
                 return _build_nlp_payload(
                     text_clean,
                     "instructing",
@@ -451,13 +763,76 @@ class FastProcessor:
                         "confidence": 1.0,
                     }],
                     explicit_info=[f"{concept} {anim_val}"],
+                    coreferences=[{"text_reference": "it", "resolved_entity": entity_id}],
+                )
+
+            m_anim = (
+                _FOLLOWUP_ANIM_MAKE_RE.fullmatch(work_text)
+                or _FOLLOWUP_ANIM_ANIMATE_RE.fullmatch(work_text)
+                or _FOLLOWUP_ANIM_VERB_RE.fullmatch(work_text)
+                or _FOLLOWUP_ANIM_CONTROL_RE.fullmatch(work_text)
+            )
+            if m_anim:
+                anim_word = m_anim.group("anim").lower()
+                anim_val = _ANIM_MAP[anim_word]
+                ref = m_anim.groupdict().get("ref") or "it"
+                speed_mod = m_anim.groupdict().get("mod")
+                rels = [{
+                    "subject": entity_id,
+                    "predicate": "animation",
+                    "object": anim_val,
+                    "type": "action",
+                    "confidence": 1.0,
+                }]
+                exp = [f"{concept} {anim_val}"]
+                if speed_mod:
+                    rels.append({
+                        "subject": entity_id,
+                        "predicate": "speed_modifier",
+                        "object": speed_mod.lower(),
+                        "type": "action",
+                        "confidence": 1.0,
+                    })
+                    exp.append(f"{concept} {anim_val} {speed_mod.lower()}")
+                return _build_nlp_payload(
+                    text_clean,
+                    "instructing",
+                    concept,
+                    entity_id=entity_id,
+                    status="existing_explicit",
+                    relationships=rels,
+                    explicit_info=exp,
                     coreferences=[{"text_reference": ref.lower(), "resolved_entity": entity_id}],
+                )
+
+            m_spd = re.fullmatch(r"^(?:make\s+(?P<ref>it|this|that)\s+)?(?P<mod>faster|slower)$", work_text, re.IGNORECASE)
+            if m_spd:
+                ref = (m_spd.group("ref") or "it").lower()
+                mod = m_spd.group("mod").lower()
+                return _build_nlp_payload(
+                    text_clean,
+                    "instructing",
+                    concept,
+                    entity_id=entity_id,
+                    status="existing_explicit",
+                    relationships=[{
+                        "subject": entity_id,
+                        "predicate": "speed_modifier",
+                        "object": mod,
+                        "type": "action",
+                        "confidence": 1.0,
+                    }],
+                    explicit_info=[f"{concept} {mod}"],
+                    coreferences=[{"text_reference": ref, "resolved_entity": entity_id}],
                 )
 
             m_color = _FOLLOWUP_COLOR_RE.fullmatch(work_text)
             if m_color:
                 color = m_color.group("color").lower()
-                ref = m_color.group("ref").lower()
+                raw_ref = (
+                    m_color.group("ref1") or m_color.group("ref2") or m_color.group("ref3") or "it"
+                ).lower()
+                ref = "it" if raw_ref in ("its", "it's", "it’s") else raw_ref
                 return _build_nlp_payload(
                     text_clean,
                     "instructing",

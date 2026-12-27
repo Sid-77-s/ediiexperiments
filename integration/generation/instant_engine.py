@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import concurrent.futures
 import logging
+import math
 import threading
 import time
 from pathlib import Path
@@ -21,7 +22,9 @@ from typing import Callable, Dict, Optional, Tuple, Union
 from integration.generation.animation_engine import AnimationConfig, AnimationEngine, AnimationType
 from integration.generation.asset_catalogue import LocalAssetPackResolver
 from integration.generation.asset_retrieval import Local3DAssetRetriever
+from integration.generation.geometry_primitives import create_box, create_cylinder, create_uv_sphere
 from integration.generation.model3d import Material3D, Mesh3D, Model3D, ModelNode3D
+import numpy as np
 from integration.generation.models_ordinary import OrdinaryObject3DBuilder
 from integration.generation.models_scientific import (
     build_atom_model,
@@ -80,6 +83,8 @@ def _clone_model_sharing_geometry(template: Model3D, concept: str, visual_id: st
                 opacity=m.material.opacity,
                 wireframe=m.material.wireframe,
                 double_sided=m.material.double_sided,
+                emissive_color=tuple(getattr(m.material, "emissive_color", (0, 0, 0))),
+                emissive_intensity=float(getattr(m.material, "emissive_intensity", 0.0)),
             )
             cloned_mesh = Mesh3D(
                 vertices=m.vertices,
@@ -117,7 +122,165 @@ def _clone_model_sharing_geometry(template: Model3D, concept: str, visual_id: st
         category=template.category,
         description=template.description,
         metadata=dict(template.metadata),
+        animation_suspended=False,
     )
+
+
+def _articulate_model_hierarchy(model: Model3D, concept_hint: str) -> None:
+    """Enriches loaded GLB hierarchies with articulated pivots, glow roles, and skip_color_tint metadata."""
+    clean = " ".join(str(concept_hint or model.concept or "").strip().lower().replace("_", " ").replace("-", " ").split())
+    if not clean:
+        return
+
+    if any(k in clean for k in ("wind turbine", "windmill", "wind mill", "wind generator")):
+        if model.find_node("rotor_pivot") is not None:
+            return
+        hub = model.find_node("hub")
+        blades = [model.find_node(f"blade_{i}") for i in range(3)]
+        if hub is not None and hub.parent is not None and any(b is not None for b in blades):
+            container = hub.parent
+            pivot_pos = np.array([0.0, 1.25, 0.35], dtype=np.float32)
+            rotor_pivot = ModelNode3D(
+                name="rotor_pivot",
+                position=pivot_pos.copy(),
+                metadata={"anim_role": "rotor", "spin_axis": "z"},
+            )
+            hub.metadata["skip_color_tint"] = True
+            for part in [hub, *[b for b in blades if b is not None]]:
+                if part.parent is container:
+                    container.children.remove(part)
+                    part.position = part.position - pivot_pos
+                    rotor_pivot.add_child(part)
+            container.add_child(rotor_pivot)
+        return
+
+    if any(k in clean for k in ("electric motor", "induction motor", "ac motor", "electromotor", "drive motor")) or clean == "motor":
+        if model.find_node("rotor_pivot") is not None:
+            return
+        shaft = model.find_node("shaft")
+        if shaft is not None and shaft.parent is not None:
+            container = shaft.parent
+            rotor_pivot = ModelNode3D(
+                name="rotor_pivot",
+                position=shaft.position.copy(),
+                metadata={"anim_role": "rotor", "spin_axis": "x"},
+            )
+            container.children.remove(shaft)
+            shaft.position = np.zeros(3, dtype=np.float32)
+            shaft.metadata["skip_color_tint"] = True
+            rotor_pivot.add_child(shaft)
+            # Attach visible pulley/fan vanes onto shaft end so rotation is clearly visible
+            pulley = create_cylinder(radius_top=0.18, radius_bottom=0.18, height=0.09, segs=12, color=(175, 180, 190), name="rotor_pulley")
+            rotor_pivot.add_child(ModelNode3D(
+                name="pulley_node",
+                mesh=pulley,
+                position=np.array([0.58, 0.0, 0.0], dtype=np.float32),
+                rotation=np.array([0.0, 0.0, math.radians(90)], dtype=np.float32),
+                metadata={"skip_color_tint": True},
+            ))
+            for idx, rx in enumerate((0.0, math.pi * 0.5)):
+                vane = create_box(width=0.05, height=0.42, depth=0.06, color=(65, 175, 235), name=f"rotor_vane_{idx}")
+                rotor_pivot.add_child(ModelNode3D(
+                    name=f"rotor_vane_node_{idx}",
+                    mesh=vane,
+                    position=np.array([0.62, 0.0, 0.0], dtype=np.float32),
+                    rotation=np.array([rx, 0.0, 0.0], dtype=np.float32),
+                    metadata={"skip_color_tint": True},
+                ))
+            container.add_child(rotor_pivot)
+            if model.find_node("motor_led_node") is None:
+                led = create_uv_sphere(radius=0.055, lat_segs=8, lon_segs=10, color=(45, 130, 45), name="motor_led")
+                container.add_child(ModelNode3D(
+                    name="motor_led_node",
+                    mesh=led,
+                    position=np.array([0.0, 0.57, 0.09], dtype=np.float32),
+                    metadata={"glow_role": "indicator", "skip_color_tint": True},
+                ))
+        return
+
+    if any(k in clean for k in ("desk fan", "table fan", "electric fan", "cooling fan", "ceiling fan")) or clean == "fan":
+        if model.find_node("rotor_pivot") is not None:
+            return
+        blade = model.find_node("blade")
+        if blade is not None and blade.parent is not None:
+            container = blade.parent
+            rotor_pivot = ModelNode3D(
+                name="rotor_pivot",
+                position=blade.position.copy(),
+                metadata={"anim_role": "rotor", "spin_axis": "x"},
+            )
+            container.children.remove(blade)
+            blade.position = np.zeros(3, dtype=np.float32)
+            rotor_pivot.add_child(blade)
+            cross_blade = create_box(width=0.02, height=0.72, depth=0.14, color=(215, 175, 70), name="fan_cross_blade")
+            rotor_pivot.add_child(ModelNode3D(
+                name="fan_cross_blade_node",
+                mesh=cross_blade,
+                rotation=np.array([0.28, 0.0, 0.0], dtype=np.float32),
+            ))
+            hub = create_uv_sphere(radius=0.08, lat_segs=8, lon_segs=10, color=(95, 100, 115), name="fan_hub")
+            rotor_pivot.add_child(ModelNode3D(name="fan_hub_node", mesh=hub, metadata={"skip_color_tint": True}))
+            container.add_child(rotor_pivot)
+            for static_name in ("neck", "cage"):
+                st_node = model.find_node(static_name)
+                if st_node is not None:
+                    st_node.metadata["skip_color_tint"] = True
+        return
+
+    if any(k in clean for k in ("desk lamp", "table lamp", "reading lamp", "study light", "task light")) or clean == "lamp":
+        shade = model.find_node("shade")
+        if shade is not None and model.find_node("lamp_bulb_node") is None:
+            shade.metadata["glow_role"] = "glass"
+            stem = model.find_node("stem")
+            if stem is not None:
+                stem.metadata["skip_color_tint"] = True
+            bulb = create_uv_sphere(radius=0.11, lat_segs=8, lon_segs=10, color=(175, 225, 245), name="lamp_bulb")
+            shade.add_child(ModelNode3D(
+                name="lamp_bulb_node",
+                mesh=bulb,
+                position=np.array([0.0, -0.05, 0.0], dtype=np.float32),
+                metadata={"glow_role": "filament", "skip_color_tint": True},
+            ))
+        return
+
+    if any(k in clean for k in ("cat", "kitty", "kitten", "feline")):
+        head = model.find_node("head")
+        if head is not None:
+            head.metadata["anim_role"] = "head"
+            for ear_name in ("ear_l", "ear_r"):
+                ear = model.find_node(ear_name)
+                if ear is not None:
+                    ear.metadata["anim_role"] = "ear"
+                    if ear.parent is head.parent and ear.parent is not None:
+                        ear.parent.children.remove(ear)
+                        ear.position = ear.position - head.position
+                        head.add_child(ear)
+        tail = model.find_node("tail")
+        if tail is not None and model.find_node("cat_tail_pivot") is None and tail.parent is not None:
+            container = tail.parent
+            tail_pivot = ModelNode3D(
+                name="cat_tail_pivot",
+                position=np.array([0.0, 0.22, -0.52], dtype=np.float32),
+                metadata={"anim_role": "tail"},
+            )
+            container.children.remove(tail)
+            tail.position = tail.position - tail_pivot.position
+            tail_pivot.add_child(tail)
+            container.add_child(tail_pivot)
+        return
+
+    if any(k in clean for k in ("dog", "puppy", "hound", "canine")):
+        head = model.find_node("head")
+        if head is not None:
+            head.metadata["anim_role"] = "head"
+            snout = model.find_node("snout")
+            if snout is not None and snout.parent is head.parent and snout.parent is not None:
+                snout.parent.children.remove(snout)
+                snout.position = snout.position - head.position
+                head.add_child(snout)
+        tail = model.find_node("tail")
+        if tail is not None:
+            tail.metadata["anim_role"] = "tail"
 
 
 class InstantRepresentationEngine:
@@ -203,19 +366,12 @@ class InstantRepresentationEngine:
                     self.animation_engine.register(v_id, existing)
                     return existing, (time.perf_counter() - t0) * 1000.0
 
-            # 2. Warm In-Memory Cache check SECOND (avoids disk GLB reload on repeat/fresh visual_id)
+            # 2. Warm In-Memory Cache check SECOND (always clone so mutations never leak to cache)
             if key in self._cache:
                 template = self._cache[key]
                 version = self._visual_versions.get(v_id, 0) + 1
                 self._visual_versions[v_id] = version
-                # If no active visual holds `template`, reuse directly; otherwise zero-copy clone
-                in_use = any(m is template for m in self._active_visuals.values())
-                if not in_use:
-                    template.visual_id = v_id
-                    template.version = version
-                    model_hit = template
-                else:
-                    model_hit = _clone_model_sharing_geometry(template, concept, v_id, version)
+                model_hit = _clone_model_sharing_geometry(template, concept, v_id, version)
                 self._active_visuals[v_id] = model_hit
                 self.animation_engine.register(v_id, model_hit)
                 return model_hit, (time.perf_counter() - t0) * 1000.0
@@ -297,6 +453,7 @@ class InstantRepresentationEngine:
         if indexed_exact is not None or curated_exact is not None:
             model, _metadata = indexed_exact or curated_exact
             model.concept = concept
+            _articulate_model_hierarchy(model, eligibility.identity.subtype or concept)
             self._apply_visual_quality(model, canonical, eligibility)
             with self._lock:
                 model.visual_id = v_id
@@ -320,6 +477,7 @@ class InstantRepresentationEngine:
         local_disk_asset = self.ordinary_builder.find_local_asset(key)
         if local_disk_asset is not None:
             local_disk_asset.concept = concept
+            _articulate_model_hierarchy(local_disk_asset, eligibility.identity.subtype or concept)
             self._apply_visual_quality(local_disk_asset, canonical, eligibility)
             with self._lock:
                 local_disk_asset.visual_id = v_id
@@ -404,6 +562,8 @@ class InstantRepresentationEngine:
 
     def _build_scientific_or_technical(self, concept: str, key: str) -> Optional[Model3D]:
         """Routes to domain-specific scientific and technical templates."""
+        if any(w in key for w in ("motor", "turbine", "windmill")) and "gear" not in key:
+            return None
         if any(w in key for w in ("atom", "bohr", "electron", "proton", "nucleus", "quantum")):
             return build_atom_model(concept)
         elif any(w in key for w in ("molecule", "water", "h2o", "co2", "methane", "ch4", "salt", "nacl", "chemical", "bond")):
@@ -441,7 +601,23 @@ class InstantRepresentationEngine:
                     model.root.position[:] = pos_3
                     model.metadata["screen_position"] = pos_3
                 if "color" in updates and updates["color"] is not None:
-                    for mesh in model.get_meshes():
+                    tintable_meshes: list[Mesh3D] = []
+                    all_meshes: list[Mesh3D] = []
+                    stack = [(model.root, False)]
+                    while stack:
+                        node, parent_skipped = stack.pop()
+                        if not node.visible:
+                            continue
+                        is_skipped = parent_skipped or bool(node.metadata.get("skip_color_tint"))
+                        if node.mesh is not None:
+                            all_meshes.append(node.mesh)
+                            if not is_skipped:
+                                tintable_meshes.append(node.mesh)
+                        if node.children:
+                            for ch in reversed(node.children):
+                                stack.append((ch, is_skipped))
+                    target_meshes = tintable_meshes if tintable_meshes else all_meshes
+                    for mesh in target_meshes:
                         mesh.material.diffuse_color = updates["color"]
                         mesh.colors = None
 

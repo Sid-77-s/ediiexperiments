@@ -346,6 +346,61 @@ class LiveState:
                 cx, cy = float(plan.spatial.position[0]), float(plan.spatial.position[1])
                 self.active_anchor_bbox = VisualPlanner._clamp_bbox(cx, cy, 0.22, 0.20)
 
+    def _apply_plan_animation_locked(self, animation_target: str, anim_info, event_id: str) -> None:
+        if not self.gen_engine or not animation_target or not anim_info:
+            return
+        command = (anim_info.type or anim_info.state or "").casefold()
+        state = (anim_info.state or "").casefold()
+        controls = {"pause", "paused", "resume", "resumed", "stop", "stopped"}
+        if command in ("speed_up", "speed_down") or state in ("speed_up", "speed_down"):
+            adjustment = command if command in ("speed_up", "speed_down") else state
+            self.gen_engine.adjust_animation_speed(
+                animation_target, 1.25 if adjustment == "speed_up" else 0.8
+            )
+            return
+        if command in controls or state in controls:
+            control = command if command in controls else state
+            if control in ("pause", "paused"):
+                self.gen_engine.pause_animation(animation_target)
+            elif control in ("resume", "resumed"):
+                self.gen_engine.resume_animation(animation_target)
+            else:
+                self.gen_engine.stop_animation(animation_target)
+            return
+        requested = command if command in {x.value for x in AnimationType} else state
+        aliases = {
+            "rotating": "rotate", "running": "bounce", "moving": "move",
+            "standing": "stop", "orbiting": "orbit", "bouncing": "bounce",
+            "falling": "fall", "hovering": "hover", "pulsing": "pulse",
+            "swinging": "swing", "shaking": "shake", "spinning": "spin",
+            "flipping": "flip", "scaling": "scale",
+            "glowing": "glow", "illuminating": "glow", "floating": "float",
+            "levitating": "float", "jumping": "jump", "hopping": "jump",
+            "wobbling": "wobble", "jiggling": "wobble", "tilting": "wobble",
+            "breathing": "breathe", "playing": "play", "wagging": "play",
+            "operating": "operate", "turn_on": "operate", "power_on": "operate",
+            "turn_off": "stop", "power_off": "stop",
+        }
+        requested = aliases.get(requested, requested)
+        if requested == "stop":
+            self.gen_engine.stop_animation(animation_target)
+            return
+        try:
+            anim_enum = AnimationType(requested)
+            config = AnimationConfig(
+                type=anim_enum, speed=anim_info.speed,
+                direction=anim_info.direction, intensity=anim_info.intensity,
+                transition_seconds=anim_info.transition_seconds,
+                axis=anim_info.axis, distance=anim_info.distance,
+                loop=anim_info.loop, target_node=anim_info.target_node,
+                pivot_node=anim_info.pivot_node,
+            )
+            self.gen_engine.animate_representation(
+                animation_target, config, request_id=event_id
+            )
+        except (ValueError, TypeError):
+            pass
+
     def update_plan(self, plan: VisualPlan, correlation_id: Optional[str] = None, scene_state=None) -> None:
         with self._lock:
             self.plan = plan
@@ -419,6 +474,8 @@ class LiveState:
                                     break
                             if updates:
                                 self.gen_engine.update_representation(plan.visual_id, updates)
+                        if self.gen_engine and plan.visual_id and plan.animation is not None:
+                            self._apply_plan_animation_locked(plan.visual_id, plan.animation, plan.event_id)
 
             elif plan.action == ActionType.MOVE:
                 # Spatial placement comes from the fused vision/spatial plan. Reuse its model.
@@ -487,49 +544,7 @@ class LiveState:
                 if self._is_valid_concept(plan.concept):
                     self.active_concept = plan.concept.strip()
                 animation_target = plan.visual_id or self.active_visual_id
-                if self.gen_engine and animation_target and plan.animation:
-                    command = (plan.animation.type or plan.animation.state or "").casefold()
-                    state = (plan.animation.state or "").casefold()
-                    controls = {"pause", "paused", "resume", "resumed", "stop", "stopped"}
-                    if command in ("speed_up", "speed_down") or state in ("speed_up", "speed_down"):
-                        adjustment = command if command in ("speed_up", "speed_down") else state
-                        self.gen_engine.adjust_animation_speed(
-                            animation_target, 1.25 if adjustment == "speed_up" else 0.8
-                        )
-                    elif command in controls or state in controls:
-                        control = command if command in controls else state
-                        if control in ("pause", "paused"):
-                            self.gen_engine.pause_animation(animation_target)
-                        elif control in ("resume", "resumed"):
-                            self.gen_engine.resume_animation(animation_target)
-                        else:
-                            self.gen_engine.stop_animation(animation_target)
-                    else:
-                        requested = command if command in {x.value for x in AnimationType} else state
-                        aliases = {"rotating": "rotate", "running": "bounce", "moving": "move",
-                                   "standing": "stop", "orbiting": "orbit", "bouncing": "bounce",
-                                   "falling": "fall", "hovering": "hover", "pulsing": "pulse",
-                                   "swinging": "swing", "shaking": "shake", "spinning": "spin",
-                                   "flipping": "flip", "scaling": "scale"}
-                        requested = aliases.get(requested, requested)
-                        if requested == "stop":
-                            self.gen_engine.stop_animation(animation_target)
-                        else:
-                            try:
-                                anim_enum = AnimationType(requested)
-                                config = AnimationConfig(
-                                    type=anim_enum, speed=plan.animation.speed,
-                                    direction=plan.animation.direction, intensity=plan.animation.intensity,
-                                    transition_seconds=plan.animation.transition_seconds,
-                                    axis=plan.animation.axis, distance=plan.animation.distance,
-                                    loop=plan.animation.loop, target_node=plan.animation.target_node,
-                                    pivot_node=plan.animation.pivot_node,
-                                )
-                                self.gen_engine.animate_representation(
-                                    animation_target, config, request_id=plan.event_id
-                                )
-                            except (ValueError, TypeError):
-                                pass
+                self._apply_plan_animation_locked(animation_target, plan.animation, plan.event_id)
 
             elif plan.action not in (ActionType.NONE, None):
                 if self._is_valid_concept(plan.concept):

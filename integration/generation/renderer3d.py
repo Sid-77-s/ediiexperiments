@@ -312,7 +312,8 @@ class SoftwareRenderer3D:
         proj_matrix = make_perspective_matrix(self.fov_deg, aspect, near=0.1, far=50.0)
         vp_matrix = proj_matrix @ self.view_matrix
 
-        base_rot_arr = np.array([0.25, t * 0.8, 0.0], dtype=np.float32)
+        suspended = bool(getattr(model, "animation_suspended", False))
+        base_rot_arr = np.array([0.25, 0.0 if suspended else t * 0.8, 0.0], dtype=np.float32)
         if manual_rotation is not None:
             base_rot_arr += np.array(manual_rotation, dtype=np.float32)
         base_model_rot = make_rotation_matrix(base_rot_arr)
@@ -471,7 +472,13 @@ class SoftwareRenderer3D:
             else:
                 base_c = np.array(mat.diffuse_color, dtype=np.float32)
 
-            lit_colors = np.clip(base_c * intensities[:, None], 0.0, 255.0).astype(np.uint8)
+            emissive_intensity = float(getattr(mat, "emissive_intensity", 0.0) or 0.0)
+            if emissive_intensity > 0.0:
+                ec = np.array(getattr(mat, "emissive_color", (0, 0, 0)), dtype=np.float32)
+                lit_float = base_c * intensities[:, None] + ec[None, :] * emissive_intensity
+            else:
+                lit_float = base_c * intensities[:, None]
+            lit_colors = np.clip(lit_float, 0.0, 255.0).astype(np.uint8)
 
             polys_local = np.empty((len(px), 12, 2), dtype=np.int32)
             polys_local[:, :, 0] = np.rint(px - vx1)

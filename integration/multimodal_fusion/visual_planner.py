@@ -70,7 +70,79 @@ class VisualPlanner:
         "speed_up": "speed_up",
         "slower": "speed_down",
         "speed_down": "speed_down",
+        "glow": "glow",
+        "glowing": "glow",
+        "illuminate": "glow",
+        "illuminating": "glow",
+        "light up": "glow",
+        "shine": "glow",
+        "shining": "glow",
+        "brighten": "glow",
+        "brightening": "glow",
+        "float": "float",
+        "floating": "float",
+        "levitate": "float",
+        "levitating": "float",
+        "jump": "jump",
+        "jumping": "jump",
+        "hop": "jump",
+        "hopping": "jump",
+        "leap": "jump",
+        "leaping": "jump",
+        "wobble": "wobble",
+        "wobbling": "wobble",
+        "jiggle": "wobble",
+        "jiggling": "wobble",
+        "tilt": "wobble",
+        "tilting": "wobble",
+        "rock": "wobble",
+        "rocking": "wobble",
+        "breathe": "breathe",
+        "breathing": "breathe",
+        "sigh": "breathe",
+        "sighing": "breathe",
+        "play": "play",
+        "playing": "play",
+        "wag": "play",
+        "wagging": "play",
+        "frisk": "play",
+        "dance": "play",
+        "dancing": "play",
+        "perform": "play",
+        "operate": "operate",
+        "operating": "operate",
+        "turn_on": "turn_on",
+        "power_on": "turn_on",
+        "turn_off": "stop",
+        "power_off": "stop",
     }
+    _ALIAS_GROUPS = (
+        frozenset({"electric bulb", "electric_bulb", "bulb", "light bulb", "lightbulb", "incandescent bulb", "lamp bulb"}),
+        frozenset({"electric motor", "electric_motor", "motor", "induction motor", "ac motor", "electromotor", "drive motor"}),
+        frozenset({"desk lamp", "desk_lamp", "lamp", "table lamp", "reading lamp", "study light", "task light"}),
+        frozenset({"fan", "desk fan", "table fan", "electric fan", "cooling fan", "ceiling fan"}),
+        frozenset({"wind turbine", "wind_turbine", "wind generator", "wind mill", "windmill", "renewable energy turbine"}),
+        frozenset({"cat", "kitty", "kitten", "kitty cat", "feline", "domestic cat"}),
+        frozenset({"dog", "puppy", "puppies", "doggy", "hound", "canine"}),
+        frozenset({"apple", "red apple", "green apple", "fruit"}),
+        frozenset({"candle", "wax candle", "birthday candle"}),
+    )
+    _LIGHT_EMITTING_TERMS = frozenset({
+        "electric bulb", "electric_bulb", "bulb", "light bulb", "lightbulb",
+        "incandescent bulb", "lamp bulb", "desk lamp", "desk_lamp", "lamp",
+        "table lamp", "reading lamp", "study light", "task light", "candle",
+        "wax candle", "birthday candle",
+    })
+    _ROTARY_TERMS = frozenset({
+        "electric motor", "electric_motor", "motor", "induction motor", "ac motor",
+        "electromotor", "drive motor", "wind turbine", "wind_turbine", "wind generator",
+        "wind mill", "windmill", "renewable energy turbine", "fan", "desk fan",
+        "table fan", "electric fan", "cooling fan", "ceiling fan",
+    })
+    _PLAYFUL_TERMS = frozenset({
+        "cat", "kitty", "kitten", "kitty cat", "feline", "domestic cat",
+        "dog", "puppy", "puppies", "doggy", "hound", "canine",
+    })
     _BARE_ANIM_CONTROL_RE = re.compile(
         r"^(?:(?:now|please|okay|ok|hey|well|so|just|alright|let's|lets|can you|could you|would you)(?:[,.:!?]+)?\s+)*"
         r"(?P<ctrl>pause|stop|resume)(?:\s+(?:it|this|that|(?:the\s+)?(?:animation|animating)))?[.!?]*$",
@@ -361,6 +433,67 @@ class VisualPlanner:
         ]
 
     @classmethod
+    def _find_matching_active_visual(
+        cls,
+        visual_state: VisualStateManager,
+        entity_id: Optional[str],
+        concept_name: Optional[str],
+    ) -> Optional[ActiveVisual]:
+        if entity_id:
+            vis = visual_state.get_visual(entity_id)
+            if vis is not None:
+                return vis
+        if concept_name:
+            vis = visual_state.get_visual_by_concept(concept_name)
+            if vis is not None:
+                return vis
+        candidates = {
+            " ".join(s.strip().lower().replace("_", " ").split())
+            for s in (entity_id, concept_name)
+            if isinstance(s, str) and s.strip()
+        }
+        if not candidates:
+            return None
+        for group in cls._ALIAS_GROUPS:
+            norm_group = {" ".join(g.replace("_", " ").split()) for g in group}
+            if candidates & norm_group:
+                for vis in visual_state.active_visuals.values():
+                    vis_norm = " ".join((vis.concept or "").strip().lower().replace("_", " ").split())
+                    vid_norm = " ".join((vis.visual_id or "").strip().lower().replace("_", " ").split())
+                    if vis_norm in norm_group or vid_norm in norm_group:
+                        return vis
+        return None
+
+    @classmethod
+    def _resolve_power_on_animation(cls, concept: Optional[str]) -> str:
+        norm = " ".join((concept or "").strip().lower().replace("_", " ").split())
+        if norm in cls._LIGHT_EMITTING_TERMS or any(re.search(rf"\b{t}\b", norm) for t in ("bulb", "lamp", "candle")):
+            return "glow"
+        if norm in cls._ROTARY_TERMS or any(re.search(rf"\b{t}\b", norm) for t in ("motor", "turbine", "windmill", "fan")):
+            return "operate"
+        if norm in cls._PLAYFUL_TERMS:
+            return "play"
+        return "glow"
+
+    _ANIM_TEXT_TRIGGER_RE = re.compile(
+        r"\b(?:"
+        r"animate|rotate|orbit|bounce|fall|hover|pulse|swing|shake|spin|flip|"
+        r"make it run|running|stand|"
+        r"glow|illuminate|shine|brighten|float|levitate|"
+        r"jump|hop|leap|wobble|jiggle|tilt|breathe|sigh|"
+        r"play|wag|frisk|dance|perform|operate|"
+        r"speed up|faster|slow down|slower|"
+        r"pause the animation|resume the animation|stop the animation|"
+        r"pause animation|resume animation|stop animation|"
+        r"pause animating|resume animating|stop animating|"
+        r"pause it|resume it|stop it"
+        r")\b",
+        re.IGNORECASE,
+    )
+    _REMOVE_TEXT_RE = re.compile(r"\b(?:remove|delete|hide)\b", re.IGNORECASE)
+    _MOVE_TEXT_RE = re.compile(r"\b(?:move|put|place)\b", re.IGNORECASE)
+
+    @classmethod
     def plan(cls, 
              nlp_event: NormalizedNlpEvent, 
              context_manager: ContextManager, 
@@ -411,9 +544,10 @@ class VisualPlanner:
         if new_entities:
             ent = new_entities[0]
             primary_entity_id = ent.id
-            if visual_state.get_visual(primary_entity_id) or visual_state.get_visual_by_concept(ent.name):
+            matched = cls._find_matching_active_visual(visual_state, primary_entity_id, ent.name)
+            if matched is not None:
                 action_type = ActionType.UPDATE
-                target_visual = visual_state.get_visual(primary_entity_id) or visual_state.get_visual_by_concept(ent.name)
+                target_visual = matched
                 primary_entity_id = target_visual.visual_id
             else:
                 action_type = ActionType.CREATE
@@ -424,7 +558,7 @@ class VisualPlanner:
             if fallback_entities:
                 ent = fallback_entities[0]
                 primary_entity_id = ent.id
-                target_visual = visual_state.get_visual(primary_entity_id) or visual_state.get_visual_by_concept(ent.name)
+                target_visual = cls._find_matching_active_visual(visual_state, primary_entity_id, ent.name)
                 if target_visual:
                     action_type = ActionType.UPDATE
                     primary_entity_id = target_visual.visual_id
@@ -433,7 +567,7 @@ class VisualPlanner:
 
         # Fallback coreference resolution for imperative move/put/remove without explicit coref list
         text_lower = nlp_event.text_segment.lower()
-        if not target_visual and not new_entities and any(kw in text_lower for kw in ("move", "put", "place")):
+        if not target_visual and not new_entities and cls._MOVE_TEXT_RE.search(text_lower):
             resolved_it = context_manager.resolve_reference("it")
             cand_vis = visual_state.get_visual(resolved_it) if resolved_it else None
             if cand_vis is None and len(visual_state.active_visuals) == 1:
@@ -443,7 +577,9 @@ class VisualPlanner:
                 primary_entity_id = cand_vis.visual_id
                 action_type = ActionType.MOVE
 
-        # Handle specific intent actions (like remove or animate)
+        # Handle specific intent actions (like remove, power_state, size_change, or animate)
+        power_rel = next((r for r in nlp_event.relationships if r.predicate == "power_state"), None)
+        size_rel = next((r for r in nlp_event.relationships if r.predicate == "size_change"), None)
         anim_rel = next((r for r in nlp_event.relationships if r.predicate == "animation"), None)
         speed_rel = next((r for r in nlp_event.relationships if r.predicate == "speed_modifier"), None)
         bare_ctrl_match = cls._BARE_ANIM_CONTROL_RE.fullmatch(text_lower.strip())
@@ -456,28 +592,40 @@ class VisualPlanner:
         anim_rel_applies = (anim_rel is not None or speed_rel is not None) and (
             is_instructing or has_existing_only or is_control_rel
         )
-        if any(kw in text_lower for kw in ("remove", "delete", "hide")):
+        if cls._REMOVE_TEXT_RE.search(text_lower):
             if target_visual:
                 action_type = ActionType.REMOVE
             else:
                 plan.reason = "No active visual matches removal target."
                 return plan
+        elif power_rel is not None:
+            power_val = power_rel.object.strip().lower()
+            if power_val == "off":
+                if not target_visual:
+                    plan.reason = "No active visual to turn off."
+                    return plan
+                action_type = ActionType.ANIMATE
+            elif power_val == "on":
+                if target_visual:
+                    action_type = ActionType.ANIMATE
+                else:
+                    action_type = ActionType.CREATE
+        elif size_rel is not None:
+            if not target_visual:
+                plan.reason = "No active visual to resize."
+                return plan
+            action_type = ActionType.UPDATE
+        elif speed_rel is not None and anim_rel is None and not target_visual:
+            plan.reason = "No active visual to adjust speed."
+            return plan
         elif (
             anim_rel_applies
             or bare_ctrl_match is not None
-            or any(term in text_lower for term in (
-                "animate", "rotate", "orbit", "bounce", "fall", "hover", "pulse", "swing",
-                "shake", "spin", "flip", "make it run", "running", "stand",
-                "speed up", "faster", "slow down", "slower",
-                "pause the animation", "resume the animation", "stop the animation",
-                "pause animation", "resume animation", "stop animation",
-                "pause animating", "resume animating", "stop animating",
-                "pause it", "resume it", "stop it",
-            ))
+            or cls._ANIM_TEXT_TRIGGER_RE.search(text_lower) is not None
         ):
              if target_visual:
                  action_type = ActionType.ANIMATE
-        elif "move" in text_lower or "put" in text_lower:
+        elif cls._MOVE_TEXT_RE.search(text_lower):
              if target_visual:
                  action_type = ActionType.MOVE
 
@@ -544,6 +692,28 @@ class VisualPlanner:
         ):
             spatial_info = target_visual.spatial.model_copy()
 
+        # Preserve or update spatial scale cleanly
+        if size_rel is not None and target_visual is not None:
+            prev_scale = (
+                float(target_visual.spatial.scale)
+                if (target_visual.spatial is not None and target_visual.spatial.scale is not None)
+                else 1.0
+            )
+            size_cmd = size_rel.object.strip().lower()
+            if size_cmd == "bigger":
+                spatial_info.scale = min(2.0, round(prev_scale * 1.25, 4))
+            elif size_cmd == "smaller":
+                spatial_info.scale = max(0.4, round(prev_scale * 0.8, 4))
+            elif size_cmd == "reset":
+                spatial_info.scale = 1.0
+        elif (
+            action_type in (ActionType.UPDATE, ActionType.MOVE, ActionType.ANIMATE)
+            and target_visual is not None
+            and target_visual.spatial is not None
+            and target_visual.spatial.scale is not None
+        ):
+            spatial_info.scale = target_visual.spatial.scale
+
         # Determine representation type based on context
         rep_type = RepresentationType.TYPE_3D
         if "molecule" in text_lower or "atom" in text_lower or "scientific" in text_lower:
@@ -557,13 +727,31 @@ class VisualPlanner:
         )
 
         animation_info = None
-        if action_type == ActionType.ANIMATE:
+        if power_rel is not None and action_type in (ActionType.CREATE, ActionType.ANIMATE):
+            pval = power_rel.object.strip().lower()
+            if pval == "off":
+                animation_info = AnimationInfo(type="stop", state="stopped", speed=1.0)
+            elif pval == "on":
+                resolved_anim = cls._resolve_power_on_animation(concept)
+                animation_info = AnimationInfo(type=resolved_anim, state=resolved_anim, speed=1.0)
+        elif action_type == ActionType.CREATE and anim_rel is not None and anim_rel.object:
+            rel_obj = anim_rel.object.strip().lower()
+            mapped = cls._ANIM_REL_MAP.get(rel_obj, rel_obj)
+            if mapped == "turn_on":
+                mapped = cls._resolve_power_on_animation(concept)
+            if mapped not in ("stop", "pause", "resume", "speed_up", "speed_down", "running", "standing"):
+                animation_info = AnimationInfo(type=mapped, state=mapped, speed=1.0)
+        elif action_type == ActionType.ANIMATE:
              animation_type = "procedural"
              anim_state = "moving"
              if anim_rel is not None and anim_rel.object:
                  rel_obj = anim_rel.object.strip().lower()
                  mapped = cls._ANIM_REL_MAP.get(rel_obj)
-                 if mapped in ("running", "standing"):
+                 if mapped == "turn_on":
+                     resolved_anim = cls._resolve_power_on_animation(concept)
+                     animation_type = resolved_anim
+                     anim_state = resolved_anim
+                 elif mapped in ("running", "standing"):
                      anim_state = mapped
                  elif mapped:
                      animation_type = mapped
@@ -593,8 +781,15 @@ class VisualPlanner:
                                       ("rotate", "rotate"), ("orbit", "orbit"),
                                       ("bounce", "bounce"), ("fall", "fall"), ("hover", "hover"),
                                       ("pulse", "pulse"), ("swing", "swing"), ("shake", "shake"),
-                                      ("spin", "spin"), ("flip", "flip")):
-                     if phrase in text_lower:
+                                      ("spin", "spin"), ("flip", "flip"),
+                                      ("glow", "glow"), ("illuminate", "glow"), ("shine", "glow"),
+                                      ("brighten", "glow"), ("float", "float"), ("levitate", "float"),
+                                      ("jump", "jump"), ("hop", "jump"), ("leap", "jump"),
+                                      ("wobble", "wobble"), ("jiggle", "wobble"), ("tilt", "wobble"),
+                                      ("breathe", "breathe"), ("sigh", "breathe"),
+                                      ("play", "play"), ("wag", "play"), ("frisk", "play"),
+                                      ("dance", "play"), ("perform", "play"), ("operate", "operate")):
+                     if re.search(rf"\b{re.escape(phrase)}\b", text_lower):
                          animation_type = name
                          anim_state = name
                          break

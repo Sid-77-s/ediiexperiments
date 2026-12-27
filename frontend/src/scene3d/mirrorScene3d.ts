@@ -35,6 +35,8 @@ interface MaterialBaseSnapshot {
   material: THREE.Material;
   colorHex: number | null;
   vertexColors: boolean;
+  emissiveHex: number | null;
+  emissiveIntensity: number;
 }
 
 function nowPerfMs(): number {
@@ -146,6 +148,264 @@ const COLOR_CSS_MAP: Record<string, string> = {
   gray: '#64748b',
   grey: '#64748b',
 };
+
+const SHORT_CONCEPT_ALIASES: Record<string, string> = {
+  motor: 'electric motor',
+  lamp: 'desk lamp',
+  'ceiling fan': 'fan',
+  windmill: 'wind turbine',
+  'wind mill': 'wind turbine',
+};
+
+function findNodeByName(root: THREE.Object3D, name: string): THREE.Object3D | null {
+  let found: THREE.Object3D | null = null;
+  root.traverse((obj) => {
+    if (!found && obj.name === name) {
+      found = obj;
+    }
+  });
+  return found;
+}
+
+export function articulateLoadedModel(concept: string, root: THREE.Object3D): void {
+  let meshCount = 0;
+  root.traverse((obj) => {
+    if ((obj as THREE.Mesh).isMesh) meshCount += 1;
+  });
+  // Safely skip minimal/1-mesh mocked GLBs (e.g. LRU cache tests)
+  if (meshCount <= 1) return;
+
+  const lower = concept.trim().toLowerCase().replace(/_/g, ' ');
+  const canon = SHORT_CONCEPT_ALIASES[lower] ?? lower;
+
+  if (canon === 'wind turbine' || lower.includes('wind turbine') || lower.includes('windmill')) {
+    const hub = findNodeByName(root, 'hub');
+    const blades = ['blade_0', 'blade_1', 'blade_2']
+      .map((n) => findNodeByName(root, n))
+      .filter((b): b is THREE.Object3D => b !== null);
+    if (hub && blades.length > 0) {
+      const parent = hub.parent ?? root;
+      const rotorPivot = new THREE.Group();
+      rotorPivot.name = 'rotor_pivot';
+      rotorPivot.userData.animRole = 'rotor';
+      rotorPivot.userData.spinAxis = 'z';
+      rotorPivot.position.copy(hub.position);
+      parent.add(rotorPivot);
+      root.updateMatrixWorld(true);
+      rotorPivot.attach(hub);
+      for (const blade of blades) {
+        rotorPivot.attach(blade);
+      }
+    }
+    return;
+  }
+
+  if (canon === 'electric motor' || lower.includes('electric motor') || lower === 'motor') {
+    const shaft = findNodeByName(root, 'shaft');
+    const jbox = findNodeByName(root, 'jbox');
+    if (shaft) {
+      root.updateMatrixWorld(true);
+      const parent = shaft.parent ?? root;
+      const shaftWorldPos = new THREE.Vector3();
+      shaft.getWorldPosition(shaftWorldPos);
+      const shaftWorldY = new THREE.Vector3(0, 1, 0)
+        .transformDirection(shaft.matrixWorld)
+        .normalize();
+      const parentWorldQuat = new THREE.Quaternion();
+      parent.getWorldQuaternion(parentWorldQuat);
+      const localAxisY = shaftWorldY
+        .clone()
+        .applyQuaternion(parentWorldQuat.clone().invert())
+        .normalize();
+      const localPos = parent.worldToLocal(shaftWorldPos.clone());
+
+      const rotorPivot = new THREE.Group();
+      rotorPivot.name = 'rotor_pivot';
+      rotorPivot.userData.animRole = 'rotor';
+      rotorPivot.userData.spinAxis = 'y';
+      rotorPivot.position.copy(localPos);
+      rotorPivot.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), localAxisY);
+      parent.add(rotorPivot);
+
+      shaft.removeFromParent();
+      shaft.position.set(0, 0, 0);
+      shaft.quaternion.identity();
+      shaft.scale.set(1, 1, 1);
+      shaft.userData.skipColorTint = true;
+      rotorPivot.add(shaft);
+
+      // Attach visible pulley/fan wheel at end of shaft so rotation is clearly visible
+      const wheelMat = new THREE.MeshStandardMaterial({
+        color: 0xf59e0b,
+        metalness: 0.55,
+        roughness: 0.35,
+      });
+      const hubDisc = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.16, 0.06, 16), wheelMat);
+      hubDisc.position.set(0, 0.62, 0);
+      hubDisc.userData.skipColorTint = true;
+      rotorPivot.add(hubDisc);
+
+      const vaneA = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.04, 0.04), wheelMat);
+      vaneA.position.set(0, 0.62, 0);
+      vaneA.userData.skipColorTint = true;
+      rotorPivot.add(vaneA);
+
+      const vaneB = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.04, 0.34), wheelMat);
+      vaneB.position.set(0, 0.62, 0);
+      vaneB.userData.skipColorTint = true;
+      rotorPivot.add(vaneB);
+    }
+    if (jbox) {
+      jbox.userData.skipColorTint = true;
+      const led = new THREE.Mesh(
+        new THREE.SphereGeometry(0.045, 10, 8),
+        new THREE.MeshStandardMaterial({
+          color: 0x166534,
+          emissive: 0x000000,
+          emissiveIntensity: 0,
+          roughness: 0.25,
+        })
+      );
+      led.name = 'motor_indicator_led';
+      led.position.set(0, 0.12, 0.08);
+      led.userData.glowRole = 'indicator';
+      led.userData.skipColorTint = true;
+      jbox.add(led);
+    }
+    return;
+  }
+
+  if (canon === 'fan' || lower.includes('fan')) {
+    const cage = findNodeByName(root, 'cage');
+    const blade = findNodeByName(root, 'blade');
+    if (cage && blade) {
+      root.updateMatrixWorld(true);
+      cage.userData.skipColorTint = true;
+      const parent = blade.parent ?? root;
+      const cageWorldPos = new THREE.Vector3();
+      cage.getWorldPosition(cageWorldPos);
+      const cageWorldY = new THREE.Vector3(0, 1, 0)
+        .transformDirection(cage.matrixWorld)
+        .normalize();
+      const parentWorldQuat = new THREE.Quaternion();
+      parent.getWorldQuaternion(parentWorldQuat);
+      const localAxisY = cageWorldY
+        .clone()
+        .applyQuaternion(parentWorldQuat.clone().invert())
+        .normalize();
+      const localPos = parent.worldToLocal(cageWorldPos.clone());
+
+      const rotorPivot = new THREE.Group();
+      rotorPivot.name = 'rotor_pivot';
+      rotorPivot.userData.animRole = 'rotor';
+      rotorPivot.userData.spinAxis = 'y';
+      rotorPivot.position.copy(localPos);
+      rotorPivot.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), localAxisY);
+      parent.add(rotorPivot);
+
+      blade.removeFromParent();
+      blade.position.set(0, 0, 0);
+      blade.quaternion.identity();
+      blade.scale.set(1, 1, 1);
+      rotorPivot.add(blade);
+
+      const bladeMesh = blade as THREE.Mesh;
+      const bladeMat = bladeMesh.material
+        ? (Array.isArray(bladeMesh.material) ? bladeMesh.material[0] : bladeMesh.material).clone()
+        : new THREE.MeshStandardMaterial({ color: 0x38bdf8, roughness: 0.35 });
+      const crossBlade = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.02, 0.75), bladeMat);
+      crossBlade.name = 'fan_cross_blade';
+      rotorPivot.add(crossBlade);
+
+      const hubCap = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.08, 0.08, 0.06, 12),
+        new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.6, roughness: 0.3 })
+      );
+      hubCap.userData.skipColorTint = true;
+      rotorPivot.add(hubCap);
+    }
+    return;
+  }
+
+  if (canon === 'desk lamp' || lower.includes('desk lamp') || lower === 'lamp') {
+    const shade = findNodeByName(root, 'shade');
+    const stem = findNodeByName(root, 'stem');
+    if (stem) {
+      stem.userData.skipColorTint = true;
+    }
+    if (shade) {
+      shade.userData.glowRole = 'glass';
+      const innerBulb = new THREE.Mesh(
+        new THREE.SphereGeometry(0.11, 14, 12),
+        new THREE.MeshStandardMaterial({
+          color: 0xfef3c7,
+          emissive: 0x000000,
+          emissiveIntensity: 0,
+          roughness: 0.25,
+        })
+      );
+      innerBulb.name = 'lamp_inner_bulb';
+      innerBulb.position.set(0, -0.06, 0);
+      innerBulb.userData.glowRole = 'filament';
+      innerBulb.userData.skipColorTint = true;
+      shade.add(innerBulb);
+    }
+    return;
+  }
+
+  if (canon === 'cat' || lower === 'cat' || lower === 'kitty' || lower === 'kitten') {
+    const head = findNodeByName(root, 'head');
+    const earL = findNodeByName(root, 'ear_l');
+    const earR = findNodeByName(root, 'ear_r');
+    const tail = findNodeByName(root, 'tail');
+    root.updateMatrixWorld(true);
+    if (head) {
+      head.userData.animRole = 'head';
+      if (earL) {
+        earL.userData.animRole = 'ear';
+        head.attach(earL);
+      }
+      if (earR) {
+        earR.userData.animRole = 'ear';
+        head.attach(earR);
+      }
+    }
+    if (tail) {
+      const parent = tail.parent ?? root;
+      const tailPivot = new THREE.Group();
+      tailPivot.name = 'cat_tail_p0';
+      tailPivot.userData.animRole = 'tail';
+      tailPivot.position.set(0, 0.14, -0.45);
+      parent.add(tailPivot);
+      root.updateMatrixWorld(true);
+      tailPivot.attach(tail);
+    }
+    return;
+  }
+
+  if (canon === 'dog' || lower === 'dog' || lower === 'puppy') {
+    const head = findNodeByName(root, 'head');
+    const snout = findNodeByName(root, 'snout');
+    const tail = findNodeByName(root, 'tail');
+    root.updateMatrixWorld(true);
+    if (head) {
+      head.userData.animRole = 'head';
+      if (snout) {
+        head.attach(snout);
+      }
+    }
+    if (tail) {
+      const parent = tail.parent ?? root;
+      const tailPivot = new THREE.Group();
+      tailPivot.name = 'dog_tail_p0';
+      tailPivot.userData.animRole = 'tail';
+      tailPivot.position.set(0, 0.18, -0.55);
+      parent.add(tailPivot);
+      root.updateMatrixWorld(true);
+      tailPivot.attach(tail);
+    }
+  }
+}
 
 export function formatConceptBadgeText(concept: string): string {
   const cleaned = concept.trim();
@@ -504,7 +764,7 @@ export class MirrorScene3D {
     if (plan.spatial) {
       this.activeSpatial = plan.spatial;
       this.updateOpportunityOverlay();
-      this.applySpatialTransform(true);
+      this.applySpatialTransform(true, false);
     }
     if (plan.action === 'ANIMATE' && plan.animation && this.activeVisualId) {
       this.activeAnimation = plan.animation;
@@ -564,16 +824,22 @@ export class MirrorScene3D {
   }
 
   private resolveCatalogEntry(concept: string): CatalogModelEntry | null {
-    const key = normalizeLookupKey(concept);
-    if (!key) return null;
-    const direct = this.exactCatalog.get(key) ?? this.aliasCatalog.get(key);
-    if (direct) return direct;
+    const rawKey = normalizeLookupKey(concept);
+    if (!rawKey) return null;
+    const candidates = [rawKey];
+    const aliased = SHORT_CONCEPT_ALIASES[rawKey];
+    if (aliased) candidates.push(normalizeLookupKey(aliased));
 
-    // Fallback check against catalog entries
-    for (const entry of this.catalog) {
-      const ek = normalizeLookupKey(entry.name);
-      if (ek === key) return entry;
-      if (entry.aliases.some((a) => normalizeLookupKey(a) === key)) return entry;
+    for (const key of candidates) {
+      const direct = this.exactCatalog.get(key) ?? this.aliasCatalog.get(key);
+      if (direct) return direct;
+
+      // Fallback check against catalog entries
+      for (const entry of this.catalog) {
+        const ek = normalizeLookupKey(entry.name);
+        if (ek === key) return entry;
+        if (entry.aliases.some((a) => normalizeLookupKey(a) === key)) return entry;
+      }
     }
     return null;
   }
@@ -655,6 +921,7 @@ export class MirrorScene3D {
     root.traverse((obj) => {
       const mesh = obj as THREE.Mesh;
       if (!mesh.isMesh || !mesh.material) return;
+      if (mesh.userData?.skipColorTint) return;
       const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
       const snapshots: MaterialBaseSnapshot[] = mats.map((m) => {
         const std = m as THREE.MeshStandardMaterial;
@@ -662,6 +929,8 @@ export class MirrorScene3D {
           material: m,
           colorHex: std.color ? std.color.getHex() : null,
           vertexColors: Boolean(m.vertexColors),
+          emissiveHex: std.emissive ? std.emissive.getHex() : null,
+          emissiveIntensity: typeof std.emissiveIntensity === 'number' ? std.emissiveIntensity : 0,
         };
       });
       mesh.userData.baseMaterialSnapshots = snapshots;
@@ -678,6 +947,10 @@ export class MirrorScene3D {
   ): void {
     if (!this.scene) return;
     this.clearCurrentObject();
+
+    if (isCachedTemplate && this.activeConcept) {
+      articulateLoadedModel(this.activeConcept, rawModel);
+    }
 
     // Normalize bounding box to target size (~1.62 world units)
     const box = new THREE.Box3().setFromObject(rawModel);
@@ -713,7 +986,7 @@ export class MirrorScene3D {
     }
 
     // Reconcile pending spatial position, color tint, and animation received while loading
-    this.applySpatialTransform(true);
+    this.applySpatialTransform(true, true);
     if (this.activeColor) {
       this.applyColorTint(wrapper, this.activeColor);
     }
@@ -765,7 +1038,7 @@ export class MirrorScene3D {
     return new THREE.Vector3(wx, wy, 0);
   }
 
-  private applySpatialTransform(_updateControlsTarget = true): void {
+  private applySpatialTransform(_updateControlsTarget = true, registerPose = false): void {
     const [nx, ny] = this.getEffectiveNormalizedCenter();
     const worldPos = this.normalizedToWorld(nx, ny);
     const s = Math.max(0.4, Math.min(2.0, this.activeSpatial?.scale ?? 1.0));
@@ -773,13 +1046,24 @@ export class MirrorScene3D {
     if (this.activeAnchorGroup && this.activeObjectWrapper && this.activeVisualId) {
       this.activeAnchorGroup.position.copy(worldPos);
       this.activeAnchorGroup.scale.setScalar(s);
-      this.activeObjectWrapper.position.set(0, 0, 0);
-      this.activeObjectWrapper.scale.setScalar(1);
-      this.animationEngine.registerBasePose(this.activeVisualId, this.activeObjectWrapper);
+      if (registerPose) {
+        this.activeObjectWrapper.position.set(0, 0, 0);
+        this.activeObjectWrapper.rotation.set(0, 0, 0);
+        this.activeObjectWrapper.scale.setScalar(1);
+        this.animationEngine.registerBasePose(this.activeVisualId, this.activeObjectWrapper);
+      }
     } else if (this.activeObjectWrapper && this.activeVisualId) {
-      this.activeObjectWrapper.position.copy(worldPos);
-      this.activeObjectWrapper.scale.setScalar(s);
-      this.animationEngine.registerBasePose(this.activeVisualId, this.activeObjectWrapper);
+      if (registerPose) {
+        this.activeObjectWrapper.position.copy(worldPos);
+        this.activeObjectWrapper.scale.setScalar(s);
+        this.animationEngine.registerBasePose(this.activeVisualId, this.activeObjectWrapper);
+      } else {
+        this.animationEngine.updateBaseSpatial(
+          this.activeVisualId,
+          worldPos,
+          new THREE.Vector3(s, s, s)
+        );
+      }
     }
   }
 
@@ -791,6 +1075,7 @@ export class MirrorScene3D {
     root.traverse((obj) => {
       const mesh = obj as THREE.Mesh;
       if (!mesh.isMesh || !mesh.material) return;
+      if (mesh.userData?.skipColorTint) return;
 
       const wasArray = Array.isArray(mesh.material);
       const currentMats = wasArray
@@ -807,6 +1092,8 @@ export class MirrorScene3D {
             material: m,
             colorHex: std.color ? std.color.getHex() : null,
             vertexColors: Boolean(m.vertexColors),
+            emissiveHex: std.emissive ? std.emissive.getHex() : null,
+            emissiveIntensity: typeof std.emissiveIntensity === 'number' ? std.emissiveIntensity : 0,
           };
         });
         mesh.userData.baseMaterialSnapshots = snapshots;
@@ -828,6 +1115,12 @@ export class MirrorScene3D {
             std.color.setHex(snap.colorHex);
           }
           std.color.lerp(targetColor, 0.85);
+        }
+        if (std.emissive && snap.emissiveHex !== null) {
+          std.emissive.setHex(snap.emissiveHex);
+        }
+        if (typeof std.emissiveIntensity === 'number') {
+          std.emissiveIntensity = snap.emissiveIntensity;
         }
         if (copy.vertexColors) {
           copy.vertexColors = false;
@@ -923,7 +1216,7 @@ export class MirrorScene3D {
       this.renderer.setSize(w, h, false);
       this.camera.aspect = w / h;
       this.camera.updateProjectionMatrix();
-      this.applySpatialTransform(false);
+      this.applySpatialTransform(false, false);
     } else if (this.fallbackCtx) {
       this.canvas.width = Math.round(w * dpr);
       this.canvas.height = Math.round(h * dpr);
@@ -1036,12 +1329,38 @@ export class MirrorScene3D {
     let dy = 0;
     let rot = t * 0.7;
     let scl = 1;
+    let isGlowing = false;
+    let isOperating = false;
+    let isPlaying = false;
+    let isStopped = false;
     if (animType === 'spin') rot = t * speed * (this.activeIsSteelBall ? 4.5 : 2.6);
     else if (animType === 'rotate') rot = t * speed * 1.5;
-    else if (animType === 'bounce') dy = -Math.abs(Math.sin(t * speed * 2.5)) * 22;
+    else if (animType === 'operate') {
+      rot = 0;
+      isOperating = true;
+    } else if (animType === 'bounce') dy = -Math.abs(Math.sin(t * speed * 2.5)) * 22;
     else if (animType === 'hover' || animType === 'oscillate') dy = Math.sin(t * speed * 2.4) * 14;
-    else if (animType === 'pulse' || animType === 'scale') scl = 1 + 0.2 * Math.sin(t * speed * 2.5);
-    else if (animType === 'swing') rot = Math.sin(t * speed * 2.4) * 0.45;
+    else if (animType === 'float') {
+      dy = -(6 + 6 * Math.sin(t * speed * 1.8));
+      rot = Math.sin(t * speed * 1.2) * 0.04;
+    } else if (animType === 'jump') {
+      const hop = Math.abs(Math.sin(t * speed * 3.2));
+      dy = -hop * 26;
+      scl = 1 + 0.05 * (hop - 0.3);
+    } else if (animType === 'wobble') {
+      rot = Math.sin(t * speed * 4.5) * 0.22;
+    } else if (animType === 'breathe') {
+      scl = 1 + 0.06 * (0.5 - 0.5 * Math.cos(t * speed * 1.6));
+    } else if (animType === 'glow') {
+      rot = 0;
+      isGlowing = true;
+    } else if (animType === 'play') {
+      dy = -Math.abs(Math.sin(t * speed * 3.4)) * 12;
+      rot = Math.sin(t * speed * 2.2) * 0.14;
+      isPlaying = true;
+    } else if (animType === 'pulse' || animType === 'scale') {
+      scl = 1 + 0.2 * Math.sin(t * speed * 2.5);
+    } else if (animType === 'swing') rot = Math.sin(t * speed * 2.4) * 0.45;
     else if (animType === 'shake') {
       dx = Math.sin(t * speed * 11.3) * 8;
       dy = Math.sin(t * speed * 14.7) * 4;
@@ -1050,10 +1369,13 @@ export class MirrorScene3D {
       dy = Math.sin(t * speed * 1.8) * 12;
     } else if (animType === 'stop') {
       rot = 0;
+      isStopped = true;
     }
 
-    const r = Math.min(w, h) * 0.27 * scl;
+    const userScale = Math.max(0.4, Math.min(2.0, this.activeSpatial?.scale ?? 1.0));
+    const r = Math.min(w, h) * 0.27 * userScale * scl;
     const conceptLower = this.activeConcept.toLowerCase();
+    const rotorAngle = isOperating ? t * speed * 5.0 : 0;
 
     ctx.save();
     ctx.translate(cx + dx, cy + dy);
@@ -1062,7 +1384,330 @@ export class MirrorScene3D {
     ctx.lineJoin = 'round';
     ctx.lineCap = 'round';
 
-    if (conceptLower.includes('atom')) {
+    if (isGlowing) {
+      ctx.save();
+      ctx.fillStyle = 'rgba(251, 191, 36, 0.24)';
+      ctx.beginPath();
+      ctx.arc(0, 0, r * 1.18, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    if (
+      /\b(?:electric\s+bulb|light\s+bulb|incandescent\s+bulb|lamp\s+bulb|lightbulb|bulb)\b/i.test(
+        conceptLower
+      )
+    ) {
+      ctx.rotate(rot * 0.15);
+      // Glass dome
+      ctx.fillStyle = isGlowing
+        ? 'rgba(254, 240, 138, 0.78)'
+        : this.activeColor
+          ? baseColor
+          : 'rgba(219, 244, 255, 0.55)';
+      ctx.beginPath();
+      ctx.arc(0, -r * 0.22, r * 0.54, Math.PI * 0.82, Math.PI * 0.18, false);
+      ctx.lineTo(r * 0.24, r * 0.34);
+      ctx.lineTo(-r * 0.24, r * 0.34);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      // Filament & support wires
+      ctx.save();
+      ctx.strokeStyle = isGlowing ? '#f59e0b' : '#b45309';
+      ctx.lineWidth = isGlowing ? 3.2 : 2;
+      ctx.beginPath();
+      ctx.moveTo(-r * 0.12, r * 0.3);
+      ctx.lineTo(-r * 0.18, -r * 0.15);
+      ctx.lineTo(-r * 0.06, -r * 0.28);
+      ctx.lineTo(0, -r * 0.16);
+      ctx.lineTo(r * 0.06, -r * 0.28);
+      ctx.lineTo(r * 0.18, -r * 0.15);
+      ctx.lineTo(r * 0.12, r * 0.3);
+      ctx.stroke();
+      ctx.restore();
+
+      // Brass collar + ribbed Edison screw base
+      ctx.fillStyle = '#d4a84f';
+      ctx.fillRect(-r * 0.26, r * 0.34, r * 0.52, r * 0.12);
+      ctx.strokeRect(-r * 0.26, r * 0.34, r * 0.52, r * 0.12);
+
+      ctx.fillStyle = '#cbd5e1';
+      ctx.fillRect(-r * 0.22, r * 0.46, r * 0.44, r * 0.28);
+      ctx.strokeRect(-r * 0.22, r * 0.46, r * 0.44, r * 0.28);
+    } else if (/\bapple\b/i.test(conceptLower)) {
+      ctx.rotate(rot * 0.2);
+      // Apple body
+      ctx.fillStyle = this.activeColor ? baseColor : '#ef4444';
+      ctx.beginPath();
+      ctx.ellipse(-r * 0.2, 0, r * 0.45, r * 0.54, -0.1, 0, Math.PI * 2);
+      ctx.ellipse(r * 0.2, 0, r * 0.45, r * 0.54, 0.1, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      // Curved brown stem
+      ctx.save();
+      ctx.strokeStyle = '#6b4423';
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.moveTo(0, -r * 0.44);
+      ctx.quadraticCurveTo(r * 0.04, -r * 0.68, r * 0.14, -r * 0.78);
+      ctx.stroke();
+      ctx.restore();
+
+      // Green leaf
+      ctx.fillStyle = '#22c55e';
+      ctx.beginPath();
+      ctx.ellipse(r * 0.26, -r * 0.62, r * 0.22, r * 0.09, -0.45, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    } else if (/\b(?:electric\s+motor|motor|induction\s+motor|ac\s+motor)\b/i.test(conceptLower)) {
+      ctx.rotate(rot * 0.2);
+      // Stationary stator housing + fins + mounting feet
+      ctx.fillStyle = this.activeColor ? baseColor : '#2563eb';
+      ctx.fillRect(-r * 0.62, -r * 0.36, r * 0.92, r * 0.72);
+      ctx.strokeRect(-r * 0.62, -r * 0.36, r * 0.92, r * 0.72);
+      for (let fy = -0.22; fy <= 0.22; fy += 0.14) {
+        ctx.beginPath();
+        ctx.moveTo(-r * 0.58, r * fy);
+        ctx.lineTo(r * 0.26, r * fy);
+        ctx.stroke();
+      }
+      // Top junction box + indicator LED
+      ctx.fillStyle = '#334155';
+      ctx.fillRect(-r * 0.28, -r * 0.56, r * 0.34, r * 0.2);
+      ctx.strokeRect(-r * 0.28, -r * 0.56, r * 0.34, r * 0.2);
+      ctx.fillStyle = isOperating ? '#22c55e' : '#166534';
+      ctx.beginPath();
+      ctx.arc(-r * 0.11, -r * 0.46, 4.5, 0, Math.PI * 2);
+      ctx.fill();
+      // Rotating shaft + pulley fan on right
+      ctx.fillStyle = '#cbd5e1';
+      ctx.fillRect(r * 0.3, -r * 0.08, r * 0.34, r * 0.16);
+      ctx.strokeRect(r * 0.3, -r * 0.08, r * 0.34, r * 0.16);
+      ctx.save();
+      ctx.translate(r * 0.68, 0);
+      ctx.rotate(rotorAngle);
+      ctx.strokeStyle = '#f59e0b';
+      ctx.lineWidth = 4;
+      for (let i = 0; i < 4; i += 1) {
+        const a = (i * Math.PI) / 2;
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.lineTo(Math.cos(a) * r * 0.28, Math.sin(a) * r * 0.28);
+        ctx.stroke();
+      }
+      ctx.restore();
+    } else if (/\b(?:wind\s+turbine|windmill|wind\s+mill)\b/i.test(conceptLower)) {
+      ctx.rotate(rot * 0.15);
+      // Stationary tower + nacelle
+      ctx.fillStyle = this.activeColor ? baseColor : '#e2e8f0';
+      ctx.beginPath();
+      ctx.moveTo(-r * 0.1, r * 0.85);
+      ctx.lineTo(r * 0.1, r * 0.85);
+      ctx.lineTo(r * 0.05, -r * 0.22);
+      ctx.lineTo(-r * 0.05, -r * 0.22);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillRect(-r * 0.18, -r * 0.34, r * 0.36, r * 0.16);
+      ctx.strokeRect(-r * 0.18, -r * 0.34, r * 0.36, r * 0.16);
+
+      // Rotating 3-blade rotor
+      ctx.save();
+      ctx.translate(0, -r * 0.26);
+      ctx.rotate(rotorAngle);
+      for (let i = 0; i < 3; i += 1) {
+        ctx.save();
+        ctx.rotate((i * Math.PI * 2) / 3);
+        ctx.fillStyle = this.activeColor ? baseColor : '#f8fafc';
+        ctx.beginPath();
+        ctx.ellipse(0, -r * 0.34, r * 0.07, r * 0.34, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+      }
+      ctx.fillStyle = '#475569';
+      ctx.beginPath();
+      ctx.arc(0, 0, r * 0.1, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+    } else if (/\b(?:ceiling\s+fan|desk\s+fan|table\s+fan|electric\s+fan|cooling\s+fan|fan)\b/i.test(conceptLower)) {
+      ctx.rotate(rot * 0.15);
+      // Stationary base + neck + guard cage
+      ctx.fillStyle = this.activeColor ? baseColor : '#64748b';
+      ctx.fillRect(-r * 0.34, r * 0.64, r * 0.68, r * 0.14);
+      ctx.strokeRect(-r * 0.34, r * 0.64, r * 0.68, r * 0.14);
+      ctx.fillRect(-r * 0.07, r * 0.24, r * 0.14, r * 0.4);
+      ctx.strokeRect(-r * 0.07, r * 0.24, r * 0.14, r * 0.4);
+
+      ctx.strokeStyle = '#94a3b8';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(0, -r * 0.18, r * 0.56, 0, Math.PI * 2);
+      ctx.stroke();
+
+      // Rotating fan blades
+      ctx.save();
+      ctx.translate(0, -r * 0.18);
+      ctx.rotate(rotorAngle);
+      ctx.strokeStyle = ink;
+      ctx.lineWidth = 2;
+      ctx.fillStyle = '#38bdf8';
+      for (let i = 0; i < 4; i += 1) {
+        ctx.save();
+        ctx.rotate((i * Math.PI) / 2);
+        ctx.beginPath();
+        ctx.ellipse(0, -r * 0.26, r * 0.1, r * 0.22, 0.2, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+      }
+      ctx.fillStyle = '#334155';
+      ctx.beginPath();
+      ctx.arc(0, 0, r * 0.1, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    } else if (/\b(?:desk\s+lamp|table\s+lamp|reading\s+lamp|study\s+light|lamp)\b/i.test(conceptLower)) {
+      ctx.rotate(rot * 0.15);
+      // Base + articulated stem
+      ctx.fillStyle = this.activeColor ? baseColor : '#334155';
+      ctx.fillRect(-r * 0.36, r * 0.62, r * 0.72, r * 0.14);
+      ctx.strokeRect(-r * 0.36, r * 0.62, r * 0.72, r * 0.14);
+      ctx.save();
+      ctx.strokeStyle = '#94a3b8';
+      ctx.lineWidth = 5;
+      ctx.beginPath();
+      ctx.moveTo(-r * 0.08, r * 0.62);
+      ctx.lineTo(-r * 0.22, 0);
+      ctx.lineTo(r * 0.18, -r * 0.36);
+      ctx.stroke();
+      ctx.restore();
+
+      if (isGlowing) {
+        ctx.fillStyle = 'rgba(254, 240, 138, 0.42)';
+        ctx.beginPath();
+        ctx.moveTo(r * 0.04, -r * 0.14);
+        ctx.lineTo(-r * 0.22, r * 0.48);
+        ctx.lineTo(r * 0.56, r * 0.48);
+        ctx.lineTo(r * 0.32, -r * 0.14);
+        ctx.closePath();
+        ctx.fill();
+      }
+
+      // Shade + inner bulb
+      ctx.fillStyle = isGlowing ? '#fbbf24' : '#fef3c7';
+      ctx.beginPath();
+      ctx.arc(r * 0.18, -r * 0.14, r * 0.12, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = this.activeColor ? baseColor : '#2563eb';
+      ctx.beginPath();
+      ctx.moveTo(0, -r * 0.44);
+      ctx.lineTo(r * 0.36, -r * 0.44);
+      ctx.lineTo(r * 0.44, -r * 0.14);
+      ctx.lineTo(-r * 0.08, -r * 0.14);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    } else if (/\b(?:candle|wax\s+candle|birthday\s+candle)\b/i.test(conceptLower)) {
+      ctx.rotate(rot * 0.15);
+      // Candle holder + wax body
+      ctx.fillStyle = '#d4a84f';
+      ctx.fillRect(-r * 0.38, r * 0.62, r * 0.76, r * 0.14);
+      ctx.strokeRect(-r * 0.38, r * 0.62, r * 0.76, r * 0.14);
+
+      ctx.fillStyle = this.activeColor ? baseColor : '#fef3c7';
+      ctx.fillRect(-r * 0.26, -r * 0.26, r * 0.52, r * 0.88);
+      ctx.strokeRect(-r * 0.26, -r * 0.26, r * 0.52, r * 0.88);
+
+      // Wick
+      ctx.strokeStyle = '#1e293b';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(0, -r * 0.26);
+      ctx.lineTo(0, -r * 0.4);
+      ctx.stroke();
+
+      // Flame hidden when stopped
+      if (!isStopped) {
+        const flick = Math.sin(t * speed * 11) * 0.08;
+        ctx.save();
+        ctx.translate(0, -r * 0.42);
+        ctx.rotate(flick);
+        ctx.fillStyle = '#f97316';
+        ctx.beginPath();
+        ctx.ellipse(0, -r * 0.16, r * 0.12, r * 0.22, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#fef08a';
+        ctx.beginPath();
+        ctx.ellipse(0, -r * 0.12, r * 0.06, r * 0.12, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+    } else if (/\b(?:cat|kitty|kitten)\b/i.test(conceptLower)) {
+      ctx.rotate(rot * 0.35);
+      const tailWag = isPlaying ? Math.sin(t * speed * 7.5) * 0.35 : Math.sin(t * 2) * 0.1;
+      // Curved tail
+      ctx.save();
+      ctx.translate(-r * 0.45, r * 0.12);
+      ctx.rotate(tailWag);
+      ctx.strokeStyle = this.activeColor ? baseColor : '#d97706';
+      ctx.lineWidth = 6;
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.quadraticCurveTo(-r * 0.45, -r * 0.25, -r * 0.25, -r * 0.58);
+      ctx.stroke();
+      ctx.restore();
+
+      // Body
+      ctx.fillStyle = this.activeColor ? baseColor : '#d97706';
+      ctx.beginPath();
+      ctx.ellipse(-r * 0.08, r * 0.16, r * 0.48, r * 0.3, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      // Head + pointed ears
+      ctx.save();
+      ctx.translate(r * 0.36, -r * 0.16);
+      if (isPlaying) {
+        ctx.rotate(Math.sin(t * speed * 2.6) * 0.14);
+      }
+      ctx.fillStyle = this.activeColor ? baseColor : '#d97706';
+      ctx.beginPath();
+      ctx.moveTo(-r * 0.22, -r * 0.18);
+      ctx.lineTo(-r * 0.26, -r * 0.48);
+      ctx.lineTo(-r * 0.04, -r * 0.26);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.moveTo(r * 0.22, -r * 0.18);
+      ctx.lineTo(r * 0.26, -r * 0.48);
+      ctx.lineTo(r * 0.04, -r * 0.26);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.arc(0, 0, r * 0.28, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      // Eyes & nose
+      ctx.fillStyle = '#0f172a';
+      ctx.beginPath();
+      ctx.arc(-r * 0.09, -r * 0.04, 3, 0, Math.PI * 2);
+      ctx.arc(r * 0.09, -r * 0.04, 3, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#f43f5e';
+      ctx.beginPath();
+      ctx.arc(0, r * 0.05, 3.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    } else if (conceptLower.includes('atom')) {
       ctx.fillStyle = '#ef4444';
       ctx.beginPath();
       ctx.arc(0, 0, r * 0.24, 0, Math.PI * 2);
@@ -1189,8 +1834,8 @@ export class MirrorScene3D {
     this.controls = null;
     this.renderer?.dispose();
     this.renderer = null;
-    this.canvas.remove();
-    this.opportunityBoxEl.remove();
-    this.opportunityBadgeEl.remove();
+    this.canvas.remove?.();
+    this.opportunityBoxEl.remove?.();
+    this.opportunityBadgeEl.remove?.();
   }
 }

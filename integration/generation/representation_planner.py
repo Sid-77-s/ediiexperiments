@@ -12,6 +12,7 @@ from __future__ import annotations
 
 from enum import Enum
 from dataclasses import dataclass
+import re
 from typing import Any, Dict, Optional, Set, Tuple
 
 from integration.multimodal_fusion.schemas import RepresentationType, VisualPlan
@@ -67,6 +68,8 @@ _CONCEPTS = (
     *(ConceptIdentity(f"technical.{x}", "technical_assembly", x, aliases, features) for x, aliases, features in (
         ("gear train", ("gear train", "gears"), ("interlocking gears",)),
         ("electrical circuit", ("electrical circuit", "circuit"), ("electrical components", "conductive path")),
+        ("electric motor", ("electric motor", "electric_motor", "motor", "induction motor", "ac motor", "electromotor", "drive motor"), ("stator", "rotor shaft", "junction box")),
+        ("wind turbine", ("wind turbine", "wind_turbine", "wind generator", "wind mill", "windmill", "renewable energy turbine"), ("tower", "nacelle", "rotor blades")),
     )),
     *(ConceptIdentity(f"object.{x}", "physical_object", x, tuple(aliases), tuple(features)) for x, aliases, features in (
         ("chair", ("chair", "seat", "armchair", "stool"), ("seat", "legs", "backrest")),
@@ -75,6 +78,11 @@ _CONCEPTS = (
         ("cup", ("cup", "mug", "coffee cup", "coffee mug", "tea cup"), ("vessel", "opening", "handle")),
         ("book", ("book", "manual", "notebook", "textbook"), ("covers", "pages")),
         ("dog", ("dog", "puppy", "puppies", "doggy", "hound", "canine"), ("four limbs", "head", "tail")),
+        ("cat", ("cat", "kitty", "kitten", "kitty cat", "feline", "domestic cat"), ("four limbs", "head", "ears", "tail")),
+        ("electric bulb", ("electric bulb", "electric_bulb", "light bulb", "lightbulb", "incandescent bulb", "lamp bulb", "bulb"), ("glass dome", "filament", "screw base")),
+        ("candle", ("candle", "wax candle", "birthday candle"), ("wax body", "wick", "flame")),
+        ("fan", ("fan", "desk fan", "table fan", "electric fan", "cooling fan", "ceiling fan"), ("base", "guard cage", "blades")),
+        ("desk lamp", ("desk lamp", "desk_lamp", "lamp", "table lamp", "reading lamp", "study light", "task light"), ("base", "stem", "shade")),
         ("person", ("person", "human", "avatar", "man", "woman"), ("head", "torso", "limbs")),
         ("steel_ball", ("steel ball", "gyro steel ball", "jojo steel ball", "jojo"), ("emerald metallic sphere", "engraved geometric bands", "curved surface medallions")),
     )),
@@ -90,9 +98,16 @@ _ANIMAL_IDENTITY = ConceptIdentity(
 )
 
 
+def _matches_phrase(text: str, alias: str) -> bool:
+    norm_alias = " ".join(alias.casefold().replace("_", " ").replace("-", " ").split())
+    if not norm_alias:
+        return False
+    return bool(re.search(rf"(?:^|[^a-z0-9]){re.escape(norm_alias)}(?:$|[^a-z0-9])", text))
+
+
 def validate_concept(concept: str) -> RepresentationEligibility:
     """Resolve exact identity and procedural eligibility; never guess by broad substring."""
-    clean = " ".join(concept.casefold().replace("-", " ").split())
+    clean = " ".join(concept.casefold().replace("-", " ").replace("_", " ").split())
     if clean in ("animal", "an animal"):
         return RepresentationEligibility(
             concept,
@@ -102,7 +117,16 @@ def validate_concept(concept: str) -> RepresentationEligibility:
             ("matched exact canonical identity", "representative local animal asset available"),
             True,
         )
-    identity = next((item for item in _CONCEPTS if clean in item.aliases), None)
+    identity = next((item for item in _CONCEPTS if clean in item.aliases or clean.replace(" ", "_") in item.aliases), None)
+    if identity is None:
+        # Prefer longest multi-word alias phrase matches before single-word token matches
+        best_len = -1
+        for item in _CONCEPTS:
+            for alias in item.aliases:
+                if " " in alias or "_" in alias:
+                    if _matches_phrase(clean, alias) and len(alias) > best_len:
+                        identity = item
+                        best_len = len(alias)
     if identity is None:
         words = clean.split()
         identity = next((item for item in _CONCEPTS if any(a in words for a in item.aliases)), None)
@@ -111,9 +135,10 @@ def validate_concept(concept: str) -> RepresentationEligibility:
                                          ("no verified exact identity or faithful procedural template",), False)
     supported = {"system.solar",
                  "object.apple", "object.atom", "object.molecule", "object.water", "object.chair", "object.car",
-                 "object.tree", "object.cup", "object.book", "object.dog", "object.person", "object.steel_ball",
+                 "object.tree", "object.cup", "object.book", "object.dog", "object.cat", "object.electric bulb",
+                 "object.candle", "object.fan", "object.desk lamp", "object.person", "object.steel_ball",
                  "science.wave", "science.heart", "science.solar system", "technical.gear train",
-                 "technical.electrical circuit"}
+                 "technical.electrical circuit", "technical.electric motor", "technical.wind turbine"}
     if identity.canonical_id not in supported:
         return RepresentationEligibility(concept, identity, FidelityLevel.UNAVAILABLE, 0.2,
                                          ("identity recognized but no verified representation template",), False)
@@ -131,8 +156,8 @@ SCIENTIFIC_KEYWORDS: Set[str] = {
 }
 
 TECHNICAL_KEYWORDS: Set[str] = {
-    "gear", "gears", "piston", "engine", "motor", "mechanical", "linkage",
-    "assembly", "crankshaft", "transmission", "mechanism",
+    "gear", "gears", "piston", "engine", "motor", "electric motor", "wind turbine", "turbine",
+    "mechanical", "linkage", "assembly", "crankshaft", "transmission", "mechanism",
     "circuit", "resistor", "battery", "capacitor", "led", "diode", "schematic",
     "wire", "electrical", "pcb",
 }

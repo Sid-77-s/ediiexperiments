@@ -35,6 +35,8 @@ class Material3D:
     opacity: float = 1.0
     wireframe: bool = False
     double_sided: bool = True
+    emissive_color: Tuple[int, int, int] = (0, 0, 0)  # BGR
+    emissive_intensity: float = 0.0
 
 
 @dataclass

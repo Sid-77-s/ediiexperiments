@@ -7,6 +7,45 @@ export interface ProceduralBuildResult {
 }
 
 const PROCEDURAL_KEYWORDS = [
+  'apple',
+  'red apple',
+  'green apple',
+  'electric bulb',
+  'light bulb',
+  'incandescent bulb',
+  'lamp bulb',
+  'lightbulb',
+  'bulb',
+  'electric motor',
+  'motor',
+  'induction motor',
+  'ac motor',
+  'electromotor',
+  'drive motor',
+  'wind turbine',
+  'wind_turbine',
+  'wind generator',
+  'wind mill',
+  'windmill',
+  'renewable energy turbine',
+  'fan',
+  'desk fan',
+  'table fan',
+  'electric fan',
+  'cooling fan',
+  'ceiling fan',
+  'desk lamp',
+  'table lamp',
+  'reading lamp',
+  'study light',
+  'task light',
+  'lamp',
+  'candle',
+  'wax candle',
+  'birthday candle',
+  'cat',
+  'kitty',
+  'kitten',
   'water molecule',
   'h2o',
   'co2',
@@ -27,12 +66,31 @@ const PROCEDURAL_KEYWORDS = [
   'steel ball',
 ];
 
-export function isProceduralConcept(concept: string): boolean {
-  const lower = concept.trim().toLowerCase();
-  return PROCEDURAL_KEYWORDS.some((kw) => lower === kw || lower.includes(kw));
+function matchesWordPhrase(lower: string, keyword: string): boolean {
+  const escaped = keyword.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const re = new RegExp(`(?:^|[^a-z0-9])${escaped}(?:$|[^a-z0-9])`, 'i');
+  return re.test(lower);
 }
 
-function makeMat(color: number, opts: { metalness?: number; roughness?: number; emissive?: number; emissiveIntensity?: number; side?: THREE.Side } = {}): THREE.MeshStandardMaterial {
+export function isProceduralConcept(concept: string): boolean {
+  const lower = concept.trim().toLowerCase();
+  if (!lower) return false;
+  return PROCEDURAL_KEYWORDS.some((kw) => lower === kw || matchesWordPhrase(lower, kw));
+}
+
+function makeMat(
+  color: number,
+  opts: {
+    metalness?: number;
+    roughness?: number;
+    emissive?: number;
+    emissiveIntensity?: number;
+    side?: THREE.Side;
+    transparent?: boolean;
+    opacity?: number;
+    depthWrite?: boolean;
+  } = {}
+): THREE.MeshStandardMaterial {
   return new THREE.MeshStandardMaterial({
     color,
     metalness: opts.metalness ?? 0.25,
@@ -40,6 +98,9 @@ function makeMat(color: number, opts: { metalness?: number; roughness?: number; 
     emissive: opts.emissive ?? 0x000000,
     emissiveIntensity: opts.emissiveIntensity ?? 0,
     side: opts.side ?? THREE.FrontSide,
+    transparent: opts.transparent ?? false,
+    opacity: opts.opacity ?? 1,
+    depthWrite: opts.depthWrite ?? true,
   });
 }
 
@@ -478,6 +539,665 @@ function buildSteelBall(concept: string): ProceduralBuildResult {
   };
 }
 
+function buildElectricBulb(concept: string): ProceduralBuildResult {
+  const group = new THREE.Group();
+  group.name = `procedural:${concept}`;
+
+  // Translucent outer glass dome + tapered lower neck
+  const glassMat = makeMat(0xdff4ff, {
+    transparent: true,
+    opacity: 0.38,
+    depthWrite: false,
+    roughness: 0.12,
+    metalness: 0.08,
+    emissive: 0x000000,
+    emissiveIntensity: 0,
+    side: THREE.DoubleSide,
+  });
+
+  const dome = new THREE.Mesh(new THREE.SphereGeometry(0.46, 28, 22), glassMat);
+  dome.position.set(0, 0.24, 0);
+  dome.userData.glowRole = 'glass';
+  dome.renderOrder = 2;
+  group.add(dome);
+
+  const glassNeck = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.2, 0.26, 24), glassMat);
+  glassNeck.position.set(0, -0.14, 0);
+  glassNeck.userData.glowRole = 'glass';
+  glassNeck.renderOrder = 2;
+  group.add(glassNeck);
+
+  // Brass collar
+  const collarMat = makeMat(0xd4a84f, { metalness: 0.75, roughness: 0.28 });
+  const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.21, 0.23, 0.1, 24), collarMat);
+  collar.position.set(0, -0.3, 0);
+  collar.userData.skipColorTint = true;
+  group.add(collar);
+
+  // Ribbed Edison metal screw base
+  const screwMat = makeMat(0xb8c2cc, { metalness: 0.85, roughness: 0.28 });
+  const screwCore = new THREE.Mesh(new THREE.CylinderGeometry(0.19, 0.17, 0.28, 24), screwMat);
+  screwCore.position.set(0, -0.49, 0);
+  screwCore.userData.skipColorTint = true;
+  group.add(screwCore);
+
+  const ribGeo = new THREE.TorusGeometry(0.195, 0.022, 10, 24);
+  for (const ry of [-0.39, -0.46, -0.53, -0.6]) {
+    const rib = new THREE.Mesh(ribGeo, screwMat);
+    rib.rotation.x = Math.PI / 2;
+    rib.position.set(0, ry, 0);
+    rib.userData.skipColorTint = true;
+    group.add(rib);
+  }
+
+  // Insulating ceramic cone + bottom contact
+  const insulator = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.14, 0.08, 0.07, 18),
+    makeMat(0x1e293b, { metalness: 0.12, roughness: 0.65 })
+  );
+  insulator.position.set(0, -0.66, 0);
+  insulator.userData.skipColorTint = true;
+  group.add(insulator);
+
+  const contact = new THREE.Mesh(
+    new THREE.SphereGeometry(0.06, 14, 10),
+    makeMat(0xd4a84f, { metalness: 0.85, roughness: 0.25 })
+  );
+  contact.position.set(0, -0.71, 0);
+  contact.userData.skipColorTint = true;
+  group.add(contact);
+
+  // Internal glass support stem
+  const stem = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.045, 0.065, 0.34, 12),
+    makeMat(0xcbd5e1, { transparent: true, opacity: 0.55, roughness: 0.18, metalness: 0.05 })
+  );
+  stem.position.set(0, -0.02, 0);
+  stem.userData.skipColorTint = true;
+  group.add(stem);
+
+  // Dual lead wires / electrodes
+  const leadMat = makeMat(0x64748b, { metalness: 0.8, roughness: 0.3 });
+  const leadGeo = new THREE.CylinderGeometry(0.018, 0.018, 0.36, 8);
+  const leadL = new THREE.Mesh(leadGeo, leadMat);
+  leadL.position.set(-0.085, 0.21, 0);
+  leadL.rotation.z = 0.28;
+  leadL.userData.skipColorTint = true;
+  group.add(leadL);
+
+  const leadR = new THREE.Mesh(leadGeo, leadMat);
+  leadR.position.set(0.085, 0.21, 0);
+  leadR.rotation.z = -0.28;
+  leadR.userData.skipColorTint = true;
+  group.add(leadR);
+
+  // Coiled tungsten filament
+  const filamentPoints: THREE.Vector3[] = [];
+  const coilSteps = 44;
+  const turns = 6;
+  for (let i = 0; i <= coilSteps; i += 1) {
+    const u = i / coilSteps;
+    const x = -0.14 + u * 0.28;
+    const arch = Math.sin(u * Math.PI) * 0.07;
+    const theta = u * turns * Math.PI * 2;
+    const y = 0.35 + arch + Math.sin(theta) * 0.032;
+    const z = Math.cos(theta) * 0.032;
+    filamentPoints.push(new THREE.Vector3(x, y, z));
+  }
+  const filamentCurve = new THREE.CatmullRomCurve3(filamentPoints);
+  const filamentMat = makeMat(0xf59e0b, {
+    emissive: 0x000000,
+    emissiveIntensity: 0,
+    roughness: 0.28,
+    metalness: 0.35,
+  });
+  const filament = new THREE.Mesh(new THREE.TubeGeometry(filamentCurve, 64, 0.014, 8, false), filamentMat);
+  filament.name = 'bulb_filament';
+  filament.userData.glowRole = 'filament';
+  filament.userData.skipColorTint = true;
+  group.add(filament);
+
+  return {
+    group,
+    isSteelBall: false,
+  };
+}
+
+function buildCat(concept: string): ProceduralBuildResult {
+  const group = new THREE.Group();
+  group.name = `procedural:${concept}`;
+
+  const furMat = makeMat(0xd97706, { roughness: 0.65, metalness: 0.05 });
+  const bellyMat = makeMat(0xfef3c7, { roughness: 0.7, metalness: 0.04 });
+  const earInnerMat = makeMat(0xfda4af, { roughness: 0.6 });
+  const noseMat = makeMat(0xf43f5e, { roughness: 0.35 });
+  const eyeMat = makeMat(0x0f172a, { roughness: 0.2, metalness: 0.15 });
+
+  // Torso
+  const torso = new THREE.Mesh(new THREE.SphereGeometry(0.32, 20, 16), furMat);
+  torso.scale.set(0.88, 0.82, 1.45);
+  torso.position.set(0, 0.02, -0.02);
+  group.add(torso);
+
+  const chest = new THREE.Mesh(new THREE.SphereGeometry(0.2, 16, 12), bellyMat);
+  chest.scale.set(0.85, 0.9, 0.7);
+  chest.position.set(0, -0.02, 0.28);
+  chest.userData.skipColorTint = true;
+  group.add(chest);
+
+  // 4 legs + paws
+  const legGeo = new THREE.CylinderGeometry(0.072, 0.058, 0.36, 12);
+  const pawGeo = new THREE.SphereGeometry(0.068, 12, 10);
+  const legCoords: Array<[number, number]> = [
+    [-0.17, 0.24],
+    [0.17, 0.24],
+    [-0.17, -0.26],
+    [0.17, -0.26],
+  ];
+  for (const [lx, lz] of legCoords) {
+    const leg = new THREE.Mesh(legGeo, furMat);
+    leg.position.set(lx, -0.24, lz);
+    group.add(leg);
+
+    const paw = new THREE.Mesh(pawGeo, bellyMat);
+    paw.scale.set(1, 0.65, 1.15);
+    paw.position.set(lx, -0.42, lz + 0.02);
+    paw.userData.skipColorTint = true;
+    group.add(paw);
+  }
+
+  // Head group pivoted at neck
+  const headGroup = new THREE.Group();
+  headGroup.name = 'cat_head_p0';
+  headGroup.userData.animRole = 'head';
+  headGroup.position.set(0, 0.25, 0.42);
+
+  const cranium = new THREE.Mesh(new THREE.SphereGeometry(0.23, 20, 16), furMat);
+  headGroup.add(cranium);
+
+  const snout = new THREE.Mesh(new THREE.SphereGeometry(0.105, 14, 12), bellyMat);
+  snout.scale.set(1.1, 0.8, 0.9);
+  snout.position.set(0, -0.05, 0.19);
+  snout.userData.skipColorTint = true;
+  headGroup.add(snout);
+
+  const nose = new THREE.Mesh(new THREE.SphereGeometry(0.036, 12, 10), noseMat);
+  nose.position.set(0, -0.02, 0.28);
+  nose.userData.skipColorTint = true;
+  headGroup.add(nose);
+
+  const eyeGeo = new THREE.SphereGeometry(0.034, 12, 10);
+  for (const ex of [-0.085, 0.085]) {
+    const eye = new THREE.Mesh(eyeGeo, eyeMat);
+    eye.position.set(ex, 0.05, 0.2);
+    eye.userData.skipColorTint = true;
+    headGroup.add(eye);
+  }
+
+  // Pointed ears
+  const earGeo = new THREE.ConeGeometry(0.075, 0.17, 12);
+  const innerEarGeo = new THREE.ConeGeometry(0.042, 0.11, 10);
+
+  const earL = new THREE.Group();
+  earL.name = 'ear_l_p0';
+  earL.userData.animRole = 'ear';
+  earL.position.set(-0.13, 0.19, 0.02);
+  earL.rotation.z = 0.22;
+  const earLOuter = new THREE.Mesh(earGeo, furMat);
+  const earLInner = new THREE.Mesh(innerEarGeo, earInnerMat);
+  earLInner.position.set(0, -0.01, 0.03);
+  earLInner.userData.skipColorTint = true;
+  earL.add(earLOuter, earLInner);
+  headGroup.add(earL);
+
+  const earR = new THREE.Group();
+  earR.name = 'ear_r_p0';
+  earR.userData.animRole = 'ear';
+  earR.position.set(0.13, 0.19, 0.02);
+  earR.rotation.z = -0.22;
+  const earROuter = new THREE.Mesh(earGeo, furMat);
+  const earRInner = new THREE.Mesh(innerEarGeo, earInnerMat);
+  earRInner.position.set(0, -0.01, 0.03);
+  earRInner.userData.skipColorTint = true;
+  earR.add(earROuter, earRInner);
+  headGroup.add(earR);
+
+  group.add(headGroup);
+
+  // Curved tail group pivoted at rear torso
+  const tailGroup = new THREE.Group();
+  tailGroup.name = 'cat_tail_p0';
+  tailGroup.userData.animRole = 'tail';
+  tailGroup.position.set(0, 0.08, -0.44);
+
+  const tailCurve = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(0, 0, 0),
+    new THREE.Vector3(0, 0.08, -0.2),
+    new THREE.Vector3(0, 0.28, -0.3),
+    new THREE.Vector3(0, 0.44, -0.22),
+  ]);
+  const tailMesh = new THREE.Mesh(new THREE.TubeGeometry(tailCurve, 20, 0.042, 10, false), furMat);
+  tailGroup.add(tailMesh);
+  group.add(tailGroup);
+
+  return {
+    group,
+    isSteelBall: false,
+  };
+}
+
+function buildApple(concept: string): ProceduralBuildResult {
+  const group = new THREE.Group();
+  group.name = `procedural:${concept}`;
+
+  // 5-lobed dimpled apple body
+  const bodyGeo = new THREE.SphereGeometry(0.52, 32, 24);
+  const pos = bodyGeo.attributes.position as THREE.BufferAttribute;
+  for (let i = 0; i < pos.count; i += 1) {
+    let x = pos.getX(i);
+    let y = pos.getY(i);
+    let z = pos.getZ(i);
+    const rHoriz = Math.hypot(x, z);
+    const angle = Math.atan2(z, x);
+    // Subtle 5-lobe symmetry + top/bottom dimple + slight taper toward bottom
+    const lobe = 1 + 0.045 * Math.cos(5 * angle) * (0.5 + 0.5 * (y / 0.52));
+    const taper = 1 + 0.12 * (y / 0.52);
+    x *= lobe * taper;
+    z *= lobe * taper;
+    if (rHoriz < 0.24) {
+      const crown = Math.cos((rHoriz / 0.24) * Math.PI * 0.5);
+      if (y > 0.2) y -= 0.14 * crown;
+      if (y < -0.2) y += 0.08 * crown;
+    }
+    y *= 0.94;
+    pos.setXYZ(i, x, y, z);
+  }
+  pos.needsUpdate = true;
+  bodyGeo.computeVertexNormals();
+
+  const appleBody = new THREE.Mesh(
+    bodyGeo,
+    makeMat(0xef4444, { roughness: 0.28, metalness: 0.06 })
+  );
+  appleBody.name = 'apple_body';
+  group.add(appleBody);
+
+  // Curved brown woody stem
+  const stemCurve = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(0, 0.36, 0),
+    new THREE.Vector3(0.02, 0.5, 0.02),
+    new THREE.Vector3(0.08, 0.64, 0.03),
+  ]);
+  const curvedStem = new THREE.Mesh(
+    new THREE.TubeGeometry(stemCurve, 14, 0.032, 10, false),
+    makeMat(0x6b4423, { roughness: 0.78, metalness: 0.04 })
+  );
+  curvedStem.name = 'curved_stem';
+  curvedStem.userData.skipColorTint = true;
+  group.add(curvedStem);
+
+  // Leaf + midvein
+  const leafGroup = new THREE.Group();
+  leafGroup.position.set(0.04, 0.53, 0.02);
+  leafGroup.rotation.set(0.25, 0.3, -0.55);
+
+  const leafMesh = new THREE.Mesh(
+    new THREE.SphereGeometry(0.18, 16, 12),
+    makeMat(0x22c55e, { roughness: 0.42, metalness: 0.04 })
+  );
+  leafMesh.name = 'apple_leaf';
+  leafMesh.scale.set(1.2, 0.14, 0.52);
+  leafMesh.position.set(0.16, 0, 0);
+  leafMesh.userData.skipColorTint = true;
+  leafGroup.add(leafMesh);
+
+  const veinMesh = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.01, 0.006, 0.34, 8),
+    makeMat(0x15803d, { roughness: 0.5 })
+  );
+  veinMesh.name = 'leaf_midvein';
+  veinMesh.rotation.z = Math.PI / 2;
+  veinMesh.position.set(0.16, 0.018, 0);
+  veinMesh.userData.skipColorTint = true;
+  leafGroup.add(veinMesh);
+
+  group.add(leafGroup);
+
+  return {
+    group,
+    isSteelBall: false,
+  };
+}
+
+function buildElectricMotor(concept: string): ProceduralBuildResult {
+  const group = new THREE.Group();
+  group.name = `procedural:${concept}`;
+
+  const statorMat = makeMat(0x2563eb, { metalness: 0.55, roughness: 0.35 });
+  const darkMetalMat = makeMat(0x334155, { metalness: 0.65, roughness: 0.35 });
+  const steelMat = makeMat(0xcbd5e1, { metalness: 0.85, roughness: 0.22 });
+
+  // Stator housing along Z
+  const stator = new THREE.Mesh(new THREE.CylinderGeometry(0.38, 0.38, 0.78, 24), statorMat);
+  stator.rotation.x = Math.PI / 2;
+  stator.name = 'stator';
+  group.add(stator);
+
+  // Cooling fins
+  for (let i = -3; i <= 3; i += 1) {
+    const fin = new THREE.Mesh(new THREE.TorusGeometry(0.39, 0.02, 8, 24), statorMat);
+    fin.position.set(0, 0, i * 0.09);
+    group.add(fin);
+  }
+
+  // End bells
+  for (const ez of [-0.41, 0.41]) {
+    const bell = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.38, 0.08, 24), darkMetalMat);
+    bell.rotation.x = Math.PI / 2;
+    bell.position.set(0, 0, ez);
+    bell.userData.skipColorTint = true;
+    group.add(bell);
+  }
+
+  // Mounting feet
+  for (const fx of [-0.26, 0.26]) {
+    const foot = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.12, 0.72), darkMetalMat);
+    foot.position.set(fx, -0.38, 0);
+    foot.userData.skipColorTint = true;
+    group.add(foot);
+  }
+
+  // Top junction box + status indicator LED
+  const jbox = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.16, 0.26), darkMetalMat);
+  jbox.name = 'jbox';
+  jbox.position.set(0, 0.44, 0);
+  jbox.userData.skipColorTint = true;
+  group.add(jbox);
+
+  const led = new THREE.Mesh(
+    new THREE.SphereGeometry(0.045, 12, 10),
+    makeMat(0x166534, { emissive: 0x000000, emissiveIntensity: 0, roughness: 0.25 })
+  );
+  led.name = 'motor_indicator_led';
+  led.position.set(0, 0.53, 0.08);
+  led.userData.glowRole = 'indicator';
+  led.userData.skipColorTint = true;
+  group.add(led);
+
+  // Articulated rotor pivot (shaft + cooling fan/pulley hub)
+  const rotorPivot = new THREE.Group();
+  rotorPivot.name = 'rotor_pivot';
+  rotorPivot.userData.animRole = 'rotor';
+  rotorPivot.userData.spinAxis = 'z';
+
+  const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.075, 1.24, 18), steelMat);
+  shaft.rotation.x = Math.PI / 2;
+  shaft.name = 'shaft';
+  shaft.userData.skipColorTint = true;
+  rotorPivot.add(shaft);
+
+  const pulley = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.16, 0.09, 18), darkMetalMat);
+  pulley.rotation.x = Math.PI / 2;
+  pulley.position.set(0, 0, 0.54);
+  pulley.userData.skipColorTint = true;
+  rotorPivot.add(pulley);
+
+  const bladeMat = makeMat(0xf59e0b, { metalness: 0.45, roughness: 0.35 });
+  for (let i = 0; i < 4; i += 1) {
+    const finBlade = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.34, 0.03), bladeMat);
+    finBlade.rotation.z = (i * Math.PI) / 4;
+    finBlade.position.set(0, 0, 0.56);
+    finBlade.userData.skipColorTint = true;
+    rotorPivot.add(finBlade);
+  }
+
+  group.add(rotorPivot);
+
+  return {
+    group,
+    isSteelBall: false,
+  };
+}
+
+function buildWindTurbine(concept: string): ProceduralBuildResult {
+  const group = new THREE.Group();
+  group.name = `procedural:${concept}`;
+
+  const bodyMat = makeMat(0xf1f5f9, { roughness: 0.35, metalness: 0.15 });
+  const baseMat = makeMat(0x475569, { roughness: 0.5, metalness: 0.3 });
+
+  const pad = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.36, 0.08, 20), baseMat);
+  pad.position.set(0, -0.78, 0);
+  pad.userData.skipColorTint = true;
+  group.add(pad);
+
+  const tower = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.11, 1.38, 20), bodyMat);
+  tower.name = 'tower';
+  tower.position.set(0, -0.05, 0);
+  group.add(tower);
+
+  const nacelle = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.18, 0.36), bodyMat);
+  nacelle.name = 'nacelle';
+  nacelle.position.set(0, 0.66, -0.02);
+  group.add(nacelle);
+
+  // Articulated rotor assembly at front of nacelle
+  const rotorPivot = new THREE.Group();
+  rotorPivot.name = 'rotor_pivot';
+  rotorPivot.userData.animRole = 'rotor';
+  rotorPivot.userData.spinAxis = 'z';
+  rotorPivot.position.set(0, 0.66, 0.2);
+
+  const hub = new THREE.Mesh(new THREE.SphereGeometry(0.09, 16, 12), bodyMat);
+  hub.name = 'hub';
+  rotorPivot.add(hub);
+
+  const bladeGeo = new THREE.BoxGeometry(0.065, 0.56, 0.022);
+  for (let i = 0; i < 3; i += 1) {
+    const angle = (i * Math.PI * 2) / 3;
+    const arm = new THREE.Group();
+    arm.rotation.z = angle;
+    const blade = new THREE.Mesh(bladeGeo, bodyMat);
+    blade.name = `blade_${i}`;
+    blade.position.set(0, 0.3, 0);
+    blade.rotation.y = 0.18;
+    arm.add(blade);
+    rotorPivot.add(arm);
+  }
+
+  group.add(rotorPivot);
+
+  return {
+    group,
+    isSteelBall: false,
+  };
+}
+
+function buildFan(concept: string): ProceduralBuildResult {
+  const group = new THREE.Group();
+  group.name = `procedural:${concept}`;
+
+  const bodyMat = makeMat(0x64748b, { metalness: 0.45, roughness: 0.35 });
+  const cageMat = makeMat(0x94a3b8, { metalness: 0.6, roughness: 0.3 });
+  const bladeMat = makeMat(0x38bdf8, { metalness: 0.25, roughness: 0.35 });
+
+  const base = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.35, 0.08, 24), bodyMat);
+  base.name = 'base';
+  base.position.set(0, -0.62, 0);
+  group.add(base);
+
+  const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.048, 0.06, 0.62, 16), bodyMat);
+  neck.name = 'neck';
+  neck.position.set(0, -0.28, 0);
+  group.add(neck);
+
+  const cage = new THREE.Mesh(new THREE.TorusGeometry(0.48, 0.032, 12, 36), cageMat);
+  cage.name = 'cage';
+  cage.position.set(0, 0.24, 0);
+  cage.userData.skipColorTint = true;
+  group.add(cage);
+
+  const rearMotor = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.18, 16), bodyMat);
+  rearMotor.rotation.x = Math.PI / 2;
+  rearMotor.position.set(0, 0.24, -0.09);
+  group.add(rearMotor);
+
+  const rotorPivot = new THREE.Group();
+  rotorPivot.name = 'rotor_pivot';
+  rotorPivot.userData.animRole = 'rotor';
+  rotorPivot.userData.spinAxis = 'z';
+  rotorPivot.position.set(0, 0.24, 0.02);
+
+  const centerHub = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, 0.07, 16), bodyMat);
+  centerHub.rotation.x = Math.PI / 2;
+  centerHub.userData.skipColorTint = true;
+  rotorPivot.add(centerHub);
+
+  const bladeGeo = new THREE.BoxGeometry(0.14, 0.36, 0.018);
+  for (let i = 0; i < 4; i += 1) {
+    const arm = new THREE.Group();
+    arm.rotation.z = (i * Math.PI) / 2;
+    const blade = new THREE.Mesh(bladeGeo, bladeMat);
+    blade.name = `fan_blade_${i}`;
+    blade.position.set(0, 0.22, 0);
+    blade.rotation.y = 0.32;
+    arm.add(blade);
+    rotorPivot.add(arm);
+  }
+
+  group.add(rotorPivot);
+
+  return {
+    group,
+    isSteelBall: false,
+  };
+}
+
+function buildDeskLamp(concept: string): ProceduralBuildResult {
+  const group = new THREE.Group();
+  group.name = `procedural:${concept}`;
+
+  const bodyMat = makeMat(0x334155, { metalness: 0.45, roughness: 0.38 });
+  const stemMat = makeMat(0x94a3b8, { metalness: 0.72, roughness: 0.26 });
+
+  const base = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.36, 0.08, 24), bodyMat);
+  base.name = 'base';
+  base.position.set(0, -0.56, 0);
+  group.add(base);
+
+  const lowerStem = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.038, 0.68, 12), stemMat);
+  lowerStem.position.set(0, -0.2, -0.06);
+  lowerStem.rotation.x = -0.18;
+  lowerStem.userData.skipColorTint = true;
+  group.add(lowerStem);
+
+  const upperArm = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.032, 0.44, 12), stemMat);
+  upperArm.position.set(0, 0.28, 0.06);
+  upperArm.rotation.x = 0.52;
+  upperArm.userData.skipColorTint = true;
+  group.add(upperArm);
+
+  const shadeGroup = new THREE.Group();
+  shadeGroup.position.set(0, 0.44, 0.24);
+  shadeGroup.rotation.x = 0.45;
+
+  const shade = new THREE.Mesh(
+    new THREE.ConeGeometry(0.32, 0.36, 24, 1, true),
+    makeMat(0x2563eb, { roughness: 0.35, metalness: 0.25, side: THREE.DoubleSide })
+  );
+  shade.name = 'shade';
+  shade.userData.glowRole = 'glass';
+  shadeGroup.add(shade);
+
+  const innerBulb = new THREE.Mesh(
+    new THREE.SphereGeometry(0.11, 16, 12),
+    makeMat(0xfef3c7, { emissive: 0x000000, emissiveIntensity: 0, roughness: 0.25 })
+  );
+  innerBulb.name = 'lamp_inner_bulb';
+  innerBulb.position.set(0, -0.06, 0);
+  innerBulb.userData.glowRole = 'filament';
+  innerBulb.userData.skipColorTint = true;
+  shadeGroup.add(innerBulb);
+
+  group.add(shadeGroup);
+
+  return {
+    group,
+    isSteelBall: false,
+  };
+}
+
+function buildCandle(concept: string): ProceduralBuildResult {
+  const group = new THREE.Group();
+  group.name = `procedural:${concept}`;
+
+  const waxMat = makeMat(0xfef3c7, { roughness: 0.62, metalness: 0.04 });
+  const candleBody = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.25, 0.86, 24), waxMat);
+  candleBody.name = 'candle_body';
+  candleBody.position.set(0, -0.14, 0);
+  group.add(candleBody);
+
+  const dripRim = new THREE.Mesh(new THREE.TorusGeometry(0.22, 0.038, 10, 24), waxMat);
+  dripRim.rotation.x = Math.PI / 2;
+  dripRim.position.set(0, 0.28, 0);
+  group.add(dripRim);
+
+  const holder = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.32, 0.34, 0.06, 24),
+    makeMat(0xd4a84f, { metalness: 0.78, roughness: 0.26 })
+  );
+  holder.position.set(0, -0.6, 0);
+  holder.userData.skipColorTint = true;
+  group.add(holder);
+
+  const wick = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.014, 0.016, 0.14, 8),
+    makeMat(0x1e293b, { roughness: 0.9 })
+  );
+  wick.name = 'candle_wick';
+  wick.position.set(0, 0.35, 0);
+  wick.userData.skipColorTint = true;
+  group.add(wick);
+
+  const flameGroup = new THREE.Group();
+  flameGroup.name = 'candle_flame';
+  flameGroup.userData.animRole = 'flame';
+  flameGroup.position.set(0, 0.42, 0);
+
+  const outerFlame = new THREE.Mesh(
+    new THREE.SphereGeometry(0.085, 16, 12),
+    makeMat(0xf97316, {
+      emissive: 0x000000,
+      emissiveIntensity: 0,
+      roughness: 0.2,
+      transparent: true,
+      opacity: 0.9,
+    })
+  );
+  outerFlame.scale.set(0.75, 1.85, 0.75);
+  outerFlame.position.set(0, 0.13, 0);
+  outerFlame.userData.glowRole = 'filament';
+  outerFlame.userData.skipColorTint = true;
+  flameGroup.add(outerFlame);
+
+  const innerFlame = new THREE.Mesh(
+    new THREE.SphereGeometry(0.045, 12, 10),
+    makeMat(0xfef08a, { emissive: 0x000000, emissiveIntensity: 0, roughness: 0.15 })
+  );
+  innerFlame.scale.set(0.7, 1.5, 0.7);
+  innerFlame.position.set(0, 0.1, 0);
+  innerFlame.userData.glowRole = 'filament';
+  innerFlame.userData.skipColorTint = true;
+  flameGroup.add(innerFlame);
+
+  group.add(flameGroup);
+
+  return {
+    group,
+    isSteelBall: false,
+  };
+}
+
 function buildFallbackConceptModel(concept: string): ProceduralBuildResult {
   const group = new THREE.Group();
   group.name = `procedural:fallback:${concept}`;
@@ -506,28 +1226,107 @@ function buildFallbackConceptModel(concept: string): ProceduralBuildResult {
 export function buildProceduralModel(concept: string): ProceduralBuildResult {
   const lower = concept.trim().toLowerCase();
 
+  if (
+    matchesWordPhrase(lower, 'electric bulb') ||
+    matchesWordPhrase(lower, 'light bulb') ||
+    matchesWordPhrase(lower, 'incandescent bulb') ||
+    matchesWordPhrase(lower, 'lamp bulb') ||
+    matchesWordPhrase(lower, 'lightbulb') ||
+    matchesWordPhrase(lower, 'bulb')
+  ) {
+    return buildElectricBulb(concept);
+  }
+  if (
+    matchesWordPhrase(lower, 'electric motor') ||
+    matchesWordPhrase(lower, 'induction motor') ||
+    matchesWordPhrase(lower, 'ac motor') ||
+    matchesWordPhrase(lower, 'electromotor') ||
+    matchesWordPhrase(lower, 'drive motor') ||
+    matchesWordPhrase(lower, 'motor')
+  ) {
+    return buildElectricMotor(concept);
+  }
+  if (
+    matchesWordPhrase(lower, 'wind turbine') ||
+    matchesWordPhrase(lower, 'wind_turbine') ||
+    matchesWordPhrase(lower, 'wind generator') ||
+    matchesWordPhrase(lower, 'wind mill') ||
+    matchesWordPhrase(lower, 'windmill') ||
+    matchesWordPhrase(lower, 'renewable energy turbine')
+  ) {
+    return buildWindTurbine(concept);
+  }
+  if (
+    matchesWordPhrase(lower, 'desk lamp') ||
+    matchesWordPhrase(lower, 'table lamp') ||
+    matchesWordPhrase(lower, 'reading lamp') ||
+    matchesWordPhrase(lower, 'study light') ||
+    matchesWordPhrase(lower, 'task light') ||
+    matchesWordPhrase(lower, 'lamp')
+  ) {
+    return buildDeskLamp(concept);
+  }
+  if (
+    matchesWordPhrase(lower, 'ceiling fan') ||
+    matchesWordPhrase(lower, 'desk fan') ||
+    matchesWordPhrase(lower, 'table fan') ||
+    matchesWordPhrase(lower, 'electric fan') ||
+    matchesWordPhrase(lower, 'cooling fan') ||
+    matchesWordPhrase(lower, 'fan')
+  ) {
+    return buildFan(concept);
+  }
+  if (
+    matchesWordPhrase(lower, 'candle') ||
+    matchesWordPhrase(lower, 'wax candle') ||
+    matchesWordPhrase(lower, 'birthday candle')
+  ) {
+    return buildCandle(concept);
+  }
+  if (
+    matchesWordPhrase(lower, 'apple') ||
+    matchesWordPhrase(lower, 'red apple') ||
+    matchesWordPhrase(lower, 'green apple')
+  ) {
+    return buildApple(concept);
+  }
+  if (
+    matchesWordPhrase(lower, 'cat') ||
+    matchesWordPhrase(lower, 'kitty') ||
+    matchesWordPhrase(lower, 'kitten')
+  ) {
+    return buildCat(concept);
+  }
   if (lower.includes('steel ball') || lower.includes('steel_ball') || lower === 'gyro' || lower.includes('jojo')) {
     return buildSteelBall(concept);
   }
-  if (lower.includes('atom')) {
+  if (matchesWordPhrase(lower, 'atom')) {
     return buildAtom(concept);
   }
-  if (lower.includes('water') || lower.includes('h2o') || lower.includes('co2') || lower.includes('carbon dioxide') || lower.includes('methane') || lower.includes('ch4') || lower.includes('molecule')) {
+  if (
+    matchesWordPhrase(lower, 'water') ||
+    matchesWordPhrase(lower, 'h2o') ||
+    matchesWordPhrase(lower, 'co2') ||
+    matchesWordPhrase(lower, 'carbon dioxide') ||
+    matchesWordPhrase(lower, 'methane') ||
+    matchesWordPhrase(lower, 'ch4') ||
+    matchesWordPhrase(lower, 'molecule')
+  ) {
     return buildMolecule(concept);
   }
-  if (lower.includes('solar system')) {
+  if (matchesWordPhrase(lower, 'solar system')) {
     return buildSolarSystem(concept);
   }
-  if (lower.includes('wave')) {
+  if (matchesWordPhrase(lower, 'wave')) {
     return buildWave(concept);
   }
-  if (lower.includes('heart')) {
+  if (matchesWordPhrase(lower, 'heart')) {
     return buildHeart(concept);
   }
-  if (lower.includes('gear') || lower.includes('mechanical')) {
+  if (matchesWordPhrase(lower, 'gear') || matchesWordPhrase(lower, 'gear train') || matchesWordPhrase(lower, 'planetary gear') || matchesWordPhrase(lower, 'mechanical')) {
     return buildGearTrain(concept);
   }
-  if (lower.includes('circuit')) {
+  if (matchesWordPhrase(lower, 'circuit') || matchesWordPhrase(lower, 'electrical circuit')) {
     return buildCircuit(concept);
   }
   return buildFallbackConceptModel(concept);

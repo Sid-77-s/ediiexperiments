@@ -79,16 +79,25 @@ _WAKE_WORD_RE = re.compile(r"\b(?:hey[,:]?\s+)?(?:magic\s+)?mirror\b[,.:!?;\-]*\
 _WAKE_SESSION_SECONDS = 12.0
 
 _ORPHAN_PRONOUN_RE = re.compile(
-    r"\bit\b|"
+    r"\bit\b|\bits\b|"
     r"\b(?:make|turn|color|colour|change|update|move|put|place|animate|rotate|spin|orbit|"
-    r"bounce|fall|hover|pulse|swing|shake|flip|remove|delete|hide|stop|pause|resume)"
+    r"bounce|fall|hover|pulse|swing|shake|flip|glow|illuminate|shine|brighten|float|levitate|"
+    r"jump|hop|leap|wobble|jiggle|tilt|rock|breathe|sigh|play|wag|frisk|dance|perform|operate|"
+    r"remove|delete|hide|stop|pause|resume|switch|power|light|shut|start|enlarge|shrink)"
     r"\s+(?:this|that|these|those)\b|"
     r"\b(?:this|that|these|those)\s*[.!?]*$",
     re.IGNORECASE,
 )
 _BARE_CONTROL_COMMAND_RE = re.compile(
     r"^(?:(?:now|please|okay|ok|hey|well|so|just|alright|let's|lets|can you|could you|would you)(?:[,.:!?]+)?\s+)*"
-    r"(?:(?:stop|pause|resume)(?:\s+(?:the\s+)?(?:animation|animating))?|(?:make\s+it\s+)?(?:faster|slower)|speed\s+up|slow\s+down)[.!?]*$",
+    r"(?:(?:stop|pause|resume)(?:\s+(?:the\s+)?(?:animation|animating))?|"
+    r"(?:make\s+it\s+)?(?:faster|slower)|speed\s+up|slow\s+down|"
+    r"(?:turn|switch|power)\s+(?:on|off)|light\s+up|shut\s+(?:off|down)|start|"
+    r"(?:bigger|larger|enlarge|grow|smaller|shrink|scale\s+up|scale\s+down)|"
+    r"(?:reset|normal|default|original)\s+size|(?:increase|decrease|reduce)\s+(?:the\s+)?size|"
+    r"spin|rotate|bounce|pulse|orbit|hover|oscillate|swing|shake|flip|"
+    r"glow|illuminate|shine|brighten|float|levitate|jump|hop|leap|wobble|jiggle|tilt|rock|"
+    r"breathe|sigh|play|wag|frisk|dance|perform|operate)[.!?]*$",
     re.IGNORECASE,
 )
 _CASUAL_UTTERANCES = frozenset({
@@ -2010,6 +2019,9 @@ class LiveMirrorSession:
             }
             self._timeline.append(timeline_entry)
             nlp_snap = dict(self._nlp_state)
+        with self.live_state._lock:
+            active_concept = self.live_state.active_concept
+            active_vid = self.live_state.active_visual_id
         self.live_state.update_plan(noop_plan)
         self._broadcast(
             "pipeline",
@@ -2023,8 +2035,8 @@ class LiveMirrorSession:
                     "coreference_resolutions": nlp_snap["coreference_resolutions"],
                 },
                 "plan": noop_plan.model_dump(mode="json"),
-                "active_concept": None,
-                "active_visual_id": None,
+                "active_concept": active_concept,
+                "active_visual_id": active_vid,
                 "generation_error": None,
                 "timeline_entry": timeline_entry,
             },
@@ -2041,7 +2053,9 @@ class LiveMirrorSession:
             active_vid = self.live_state.active_visual_id
             active_concept = self.live_state.active_concept
 
-        if active_vid is None and _is_orphan_followup_without_active_visual(cleaned):
+        if _BARE_CONTROL_COMMAND_RE.fullmatch(cleaned) or (
+            active_vid is None and _is_orphan_followup_without_active_visual(cleaned)
+        ):
             self._emit_noop_command_plan(cleaned, source=source, timestamp=timestamp)
             return "ignored_noop"
 

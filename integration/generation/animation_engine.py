@@ -7,11 +7,11 @@ import math
 import threading
 import time
 from enum import Enum
-from typing import Any, Callable, Dict, Optional, Tuple, Union
+from typing import Any, Callable, Dict, List, Optional, Tuple, Union
 
 import numpy as np
 
-from integration.generation.model3d import Model3D, ModelNode3D
+from integration.generation.model3d import Material3D, Model3D, ModelNode3D
 
 
 class AnimationType(str, Enum):
@@ -31,6 +31,13 @@ class AnimationType(str, Enum):
     MOVE = "move"
     STOP = "stop"
     CUSTOM = "custom"
+    GLOW = "glow"
+    FLOAT = "float"
+    JUMP = "jump"
+    WOBBLE = "wobble"
+    BREATHE = "breathe"
+    PLAY = "play"
+    OPERATE = "operate"
 
     @classmethod
     def _missing_(cls, value: object) -> Optional["AnimationType"]:
@@ -51,6 +58,43 @@ class AnimationType(str, Enum):
                 "scaling": "scale",
                 "moving": "move",
                 "stopped": "stop",
+                "glowing": "glow",
+                "illuminating": "glow",
+                "illuminate": "glow",
+                "shine": "glow",
+                "shining": "glow",
+                "brighten": "glow",
+                "brightening": "glow",
+                "floating": "float",
+                "levitating": "float",
+                "levitate": "float",
+                "jumping": "jump",
+                "hopping": "jump",
+                "hop": "jump",
+                "leap": "jump",
+                "leaping": "jump",
+                "wobbling": "wobble",
+                "jiggling": "wobble",
+                "jiggle": "wobble",
+                "tilting": "wobble",
+                "tilt": "wobble",
+                "rocking": "wobble",
+                "rock": "wobble",
+                "breathing": "breathe",
+                "sighing": "breathe",
+                "sigh": "breathe",
+                "playing": "play",
+                "wagging": "play",
+                "wag": "play",
+                "frisk": "play",
+                "dancing": "play",
+                "dance": "play",
+                "perform": "play",
+                "operating": "operate",
+                "turn_on": "operate",
+                "power_on": "operate",
+                "turn_off": "stop",
+                "power_off": "stop",
             }
             norm = aliases.get(norm, norm)
             for member in cls:
@@ -169,6 +213,8 @@ class AnimationEngine:
         self._lock = threading.RLock()
         self._visuals: Dict[str, Model3D] = {}
         self._base_poses: Dict[str, Tuple[np.ndarray, np.ndarray, np.ndarray]] = {}
+        self._child_base_poses: Dict[str, List[Tuple[ModelNode3D, np.ndarray, np.ndarray, np.ndarray, bool]]] = {}
+        self._emissive_baselines: Dict[str, List[Tuple[Material3D, Tuple[int, int, int], float]]] = {}
         self._base_anim_fns: Dict[str, Optional[Callable[[Model3D, float], None]]] = {}
         self._active_tracks: Dict[str, Dict[str, Any]] = {}
         self._states: Dict[str, _VisualAnimationStateView] = {}
@@ -183,6 +229,41 @@ class AnimationEngine:
             except Exception:
                 pass
 
+    @staticmethod
+    def _collect_articulated_children(model: Model3D) -> List[ModelNode3D]:
+        nodes: List[ModelNode3D] = []
+        stack = list(model.root.children)
+        while stack:
+            n = stack.pop()
+            if n.metadata.get("anim_role") in ("rotor", "tail", "head", "ear", "flame"):
+                nodes.append(n)
+            if n.children:
+                stack.extend(reversed(n.children))
+        return nodes
+
+    @staticmethod
+    def _collect_glow_nodes(model: Model3D) -> List[Tuple[ModelNode3D, str]]:
+        out: List[Tuple[ModelNode3D, str]] = []
+        stack = [model.root]
+        while stack:
+            n = stack.pop()
+            role = n.metadata.get("glow_role")
+            if role:
+                out.append((n, str(role)))
+            if n.children:
+                stack.extend(reversed(n.children))
+        return out
+
+    @staticmethod
+    def _set_flame_visibility(model: Model3D, visible: bool) -> None:
+        stack = [model.root]
+        while stack:
+            n = stack.pop()
+            if n.metadata.get("anim_role") == "flame":
+                n.visible = visible
+            if n.children:
+                stack.extend(n.children)
+
     def register(self, visual_id: str, model: Model3D) -> None:
         with self._lock:
             existing = self._visuals.get(visual_id)
@@ -194,6 +275,18 @@ class AnimationEngine:
                     model.root.rotation.copy(),
                     model.root.scale.copy(),
                 )
+                self._child_base_poses[visual_id] = [
+                    (n, n.position.copy(), n.rotation.copy(), n.scale.copy(), n.visible)
+                    for n in self._collect_articulated_children(model)
+                ]
+                self._emissive_baselines[visual_id] = [
+                    (
+                        m.material,
+                        tuple(getattr(m.material, "emissive_color", (0, 0, 0))),
+                        float(getattr(m.material, "emissive_intensity", 0.0)),
+                    )
+                    for m in model.get_meshes(include_hidden=True)
+                ]
                 curr_fn = model.animation_fn
                 if not getattr(curr_fn, "_is_animation_engine_wrapper", False):
                     self._base_anim_fns[visual_id] = curr_fn
@@ -202,6 +295,8 @@ class AnimationEngine:
         with self._lock:
             model = self._visuals.pop(visual_id, None)
             base_pose = self._base_poses.pop(visual_id, None)
+            child_poses = self._child_base_poses.pop(visual_id, None)
+            emissives = self._emissive_baselines.pop(visual_id, None)
             base_fn = self._base_anim_fns.pop(visual_id, None)
             self._active_tracks.pop(visual_id, None)
             self._states.pop(visual_id, None)
@@ -211,6 +306,16 @@ class AnimationEngine:
                     model.root.position[:] = base_pose[0]
                     model.root.rotation[:] = base_pose[1]
                     model.root.scale[:] = base_pose[2]
+                if child_poses:
+                    for n, p, r, s, vis in child_poses:
+                        n.position[:] = p
+                        n.rotation[:] = r
+                        n.scale[:] = s
+                        n.visible = vis
+                if emissives:
+                    for mat, ec, ei in emissives:
+                        mat.emissive_color = ec
+                        mat.emissive_intensity = ei
                 model.animation_fn = base_fn
 
     def rebase(self, visual_id: str) -> None:
@@ -248,6 +353,9 @@ class AnimationEngine:
 
             if config.animation_type in (AnimationType.STOP, AnimationType.NONE):
                 self._restore_base_pose(visual_id)
+                if model is not None:
+                    model.animation_suspended = True
+                    self._set_flame_visibility(model, False)
                 self._active_tracks[visual_id] = {
                     "track_id": track_id,
                     "config": config,
@@ -269,6 +377,9 @@ class AnimationEngine:
                 self._emit("animation_stopped", visual_id=visual_id, track_id=track_id, request_id=request_id)
                 return track_id
 
+            if model is not None:
+                model.animation_suspended = False
+                self._set_flame_visibility(model, True)
             self._active_tracks[visual_id] = {
                 "track_id": track_id,
                 "config": config,
@@ -298,13 +409,23 @@ class AnimationEngine:
             )
             return track_id
 
-    def _restore_base_pose(self, visual_id: str) -> None:
+    def _restore_base_pose(self, visual_id: str, *, include_children: bool = True, include_emissives: bool = True) -> None:
         model = self._visuals.get(visual_id)
         base_pose = self._base_poses.get(visual_id)
         if model is not None and base_pose is not None:
             model.root.position[:] = base_pose[0]
             model.root.rotation[:] = base_pose[1]
             model.root.scale[:] = base_pose[2]
+        if include_children:
+            for n, p, r, s, vis in self._child_base_poses.get(visual_id, ()):
+                n.position[:] = p
+                n.rotation[:] = r
+                n.scale[:] = s
+                n.visible = vis
+        if include_emissives:
+            for mat, ec, ei in self._emissive_baselines.get(visual_id, ()):
+                mat.emissive_color = ec
+                mat.emissive_intensity = ei
 
     def _bind_wrapper(self, visual_id: str, model: Model3D) -> None:
         base_fn = self._base_anim_fns.get(visual_id)
@@ -353,6 +474,13 @@ class AnimationEngine:
                 model.root.position[:] = base_pose[0]
                 model.root.rotation[:] = base_pose[1]
                 model.root.scale[:] = base_pose[2]
+            for n, p, r, s, _vis in self._child_base_poses.get(visual_id, ()):
+                n.position[:] = p
+                n.rotation[:] = r
+                n.scale[:] = s
+            for mat, ec, ei in self._emissive_baselines.get(visual_id, ()):
+                mat.emissive_color = ec
+                mat.emissive_intensity = ei
 
             if track is None:
                 return False
@@ -434,6 +562,99 @@ class AnimationEngine:
             elif atype == AnimationType.MOVE:
                 dist = max(0.15, cfg.distance) * inten
                 target.position[0] += sgn * dist * math.sin(eff_t * spd * 2.2)
+            elif atype == AnimationType.GLOW:
+                bounded_spd = max(0.25, min(4.0, spd))
+                bounded_inten = max(0.1, min(2.0, inten))
+                pulse = 0.85 + 0.15 * math.sin(eff_t * bounded_spd * 3.2)
+                glow_nodes = self._collect_glow_nodes(model)
+                applied_role = False
+                for gnode, role in glow_nodes:
+                    sub_meshes = []
+                    st = [gnode]
+                    while st:
+                        cur = st.pop()
+                        if cur.mesh is not None:
+                            sub_meshes.append(cur.mesh)
+                        st.extend(cur.children)
+                    if role == "filament":
+                        for m in sub_meshes:
+                            m.material.emissive_color = (40, 210, 255)
+                            m.material.emissive_intensity = 1.35 * bounded_inten * pulse
+                        applied_role = True
+                    elif role == "glass":
+                        for m in sub_meshes:
+                            m.material.emissive_color = (110, 210, 255)
+                            m.material.emissive_intensity = 0.55 * bounded_inten * pulse
+                        applied_role = True
+                    elif role == "indicator":
+                        for m in sub_meshes:
+                            m.material.emissive_color = (60, 235, 60)
+                            m.material.emissive_intensity = 1.2 * bounded_inten * pulse
+                        applied_role = True
+                if not applied_role:
+                    for m in model.get_meshes(include_hidden=False):
+                        m.material.emissive_color = (70, 195, 255)
+                        m.material.emissive_intensity = 0.50 * bounded_inten * pulse
+                for cnode, _p, _r, _s, _v in self._child_base_poses.get(visual_id, ()):
+                    if cnode.metadata.get("anim_role") == "flame":
+                        cnode.visible = True
+                        flicker = 1.0 + 0.10 * math.sin(eff_t * bounded_spd * 12.0)
+                        cnode.scale *= flicker
+                        cnode.rotation[2] += 0.08 * math.sin(eff_t * bounded_spd * 9.5)
+            elif atype == AnimationType.OPERATE:
+                bounded_spd = max(0.25, min(4.0, spd))
+                bounded_inten = max(0.1, min(2.0, inten))
+                has_rotor = False
+                for cnode, _p, _r, _s, _v in self._child_base_poses.get(visual_id, ()):
+                    if cnode.metadata.get("anim_role") == "rotor":
+                        has_rotor = True
+                        spin_axis = str(cnode.metadata.get("spin_axis", "z")).lower()
+                        ax_idx = 0 if spin_axis == "x" else (1 if spin_axis == "y" else 2)
+                        cnode.rotation[ax_idx] += sgn * bounded_spd * 4.5 * eff_t
+                for gnode, role in self._collect_glow_nodes(model):
+                    if role == "indicator":
+                        st = [gnode]
+                        while st:
+                            cur = st.pop()
+                            if cur.mesh is not None:
+                                cur.mesh.material.emissive_color = (60, 235, 60)
+                                cur.mesh.material.emissive_intensity = 1.2 * bounded_inten
+                            st.extend(cur.children)
+                if not has_rotor:
+                    target.rotation[1] += sgn * bounded_spd * 1.2 * eff_t
+            elif atype == AnimationType.PLAY:
+                bounded_spd = max(0.25, min(4.0, spd))
+                bounded_inten = max(0.1, min(2.0, inten))
+                for cnode, _p, _r, _s, _v in self._child_base_poses.get(visual_id, ()):
+                    role = cnode.metadata.get("anim_role")
+                    if role == "tail":
+                        cnode.rotation[1] += 0.65 * bounded_inten * math.sin(eff_t * bounded_spd * 8.0)
+                    elif role == "head":
+                        cnode.rotation[2] += 0.16 * bounded_inten * math.sin(eff_t * bounded_spd * 3.0)
+                        cnode.rotation[0] += 0.10 * bounded_inten * math.sin(eff_t * bounded_spd * 2.2)
+                    elif role == "ear":
+                        cnode.rotation[2] += 0.14 * bounded_inten * math.sin(eff_t * bounded_spd * 6.5)
+                target.position[1] += abs(math.sin(eff_t * bounded_spd * 3.2)) * 0.08 * bounded_inten
+                target.rotation[1] += 0.16 * bounded_inten * math.sin(eff_t * bounded_spd * 1.6)
+            elif atype == AnimationType.FLOAT:
+                bounded_spd = max(0.25, min(4.0, spd))
+                bounded_inten = max(0.1, min(2.0, inten))
+                target.position[1] += math.sin(eff_t * bounded_spd * 1.8) * 0.22 * bounded_inten
+                target.rotation[2] += 0.06 * bounded_inten * math.sin(eff_t * bounded_spd * 1.3)
+            elif atype == AnimationType.JUMP:
+                bounded_spd = max(0.25, min(4.0, spd))
+                bounded_inten = max(0.1, min(2.0, inten))
+                target.position[1] += abs(math.sin(eff_t * bounded_spd * 3.2)) * 0.36 * bounded_inten
+            elif atype == AnimationType.WOBBLE:
+                bounded_spd = max(0.25, min(4.0, spd))
+                bounded_inten = max(0.1, min(2.0, inten))
+                target.rotation[2] += 0.28 * bounded_inten * math.sin(eff_t * bounded_spd * 4.5)
+                target.rotation[0] += 0.14 * bounded_inten * math.cos(eff_t * bounded_spd * 3.6)
+            elif atype == AnimationType.BREATHE:
+                bounded_spd = max(0.25, min(4.0, spd))
+                bounded_inten = max(0.1, min(2.0, inten))
+                factor = max(0.4, 1.0 + 0.14 * bounded_inten * math.sin(eff_t * bounded_spd * 1.8))
+                target.scale *= factor
 
             return True
 
@@ -484,19 +705,23 @@ class AnimationEngine:
     def stop(self, visual_id: str, track_id: Optional[str] = None) -> bool:
         with self._lock:
             existing = self._active_tracks.get(visual_id)
-            if existing is None or (track_id is not None and existing.get("track_id") != track_id):
+            model = self._visuals.get(visual_id)
+            if existing is None and model is None:
+                return False
+            if track_id is not None and (existing is None or existing.get("track_id") != track_id):
                 return False
             track = self._active_tracks.pop(visual_id, None)
             state_view = self._states.get(visual_id)
             if state_view is not None:
                 state_view.tracks.clear()
             self._restore_base_pose(visual_id)
-            model = self._visuals.get(visual_id)
             if model is not None:
+                model.animation_suspended = True
+                self._set_flame_visibility(model, False)
                 base_fn = self._base_anim_fns.get(visual_id)
                 model.animation_fn = base_fn
-            if track is not None:
-                self._emit("animation_stopped", visual_id=visual_id, track_id=track.get("track_id"))
+            if track is not None or model is not None:
+                self._emit("animation_stopped", visual_id=visual_id, track_id=(track.get("track_id") if track else None))
                 return True
             return False
 
@@ -579,6 +804,8 @@ class AnimationEngine:
                 self.unregister(vid)
             self._visuals.clear()
             self._base_poses.clear()
+            self._child_base_poses.clear()
+            self._emissive_baselines.clear()
             self._base_anim_fns.clear()
             self._active_tracks.clear()
             self._states.clear()

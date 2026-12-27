@@ -1,4 +1,5 @@
 import logging
+import re
 from typing import Tuple
 
 from integration.multimodal_fusion.schemas import NormalizedNlpEvent
@@ -6,6 +7,19 @@ from integration.multimodal_fusion.context_manager import MultimodalContext
 from integration.multimodal_fusion.visual_state import VisualStateManager
 
 logger = logging.getLogger(__name__)
+
+_ACTIVE_CUE_RE = re.compile(
+    r"\b(?:move|put|place|remove|delete|hide|stop|pause|resume|"
+    r"turn\s+(?:on|off)|switch\s+(?:on|off)|power\s+(?:on|off)|light\s+up|shut\s+(?:off|down)|start|"
+    r"bigger|larger|enlarge|scale\s+up|grow|smaller|shrink|scale\s+down|"
+    r"reset\s+size|normal\s+size|default\s+size|original\s+size|"
+    r"glow|illuminate|shine|brighten|float|levitate|jump|hop|leap|"
+    r"wobble|jiggle|tilt|breathe|sigh|play|wag|frisk|dance|perform|"
+    r"faster|slower|rotate|spin|orbit|bounce|fall|hover|pulse|swing|shake|flip|"
+    r"make\s+(?:it|this|that)\s+rock|rock\s+(?:it|this|that))\b",
+    re.IGNORECASE,
+)
+
 
 class OpportunityDetector:
     """Evaluates whether visualization is useful given the current multimodal context."""
@@ -41,8 +55,11 @@ class OpportunityDetector:
 
             text_lower = (nlp_event.text_segment or "").lower()
             has_active_move_cue = bool(visual_state.active_visuals) and (
-                any(r.type in ("action", "spatial") for r in nlp_event.relationships)
-                or any(kw in text_lower for kw in ("move", "put", "place", "remove", "delete", "hide", "stop", "pause", "resume"))
+                any(
+                    r.type in ("action", "spatial") or r.predicate in ("power_state", "size_change", "color")
+                    for r in nlp_event.relationships
+                )
+                or bool(_ACTIVE_CUE_RE.search(text_lower))
             )
             if not has_actionable_coref and not has_active_move_cue and not any(r.type in ['action', 'spatial'] for r in nlp_event.relationships):
                 return False, 0.0, "No new entities or actionable references"

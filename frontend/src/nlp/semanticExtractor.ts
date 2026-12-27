@@ -16,6 +16,18 @@ import {
 } from './fastProcessor.js';
 
 const PROCEDURAL_CONCEPTS = [
+  'apple',
+  'electric bulb',
+  'light bulb',
+  'incandescent bulb',
+  'lamp bulb',
+  'lightbulb',
+  'bulb',
+  'candle',
+  'electric motor',
+  'wind turbine',
+  'desk lamp',
+  'fan',
   'water molecule',
   'h2o',
   'co2',
@@ -39,6 +51,11 @@ const PROCEDURAL_CANONICAL: Record<string, string> = {
   'gear train': 'planetary gear',
   circuit: 'electrical circuit',
   heart: 'human heart',
+  bulb: 'electric bulb',
+  'light bulb': 'electric bulb',
+  'incandescent bulb': 'electric bulb',
+  'lamp bulb': 'electric bulb',
+  lightbulb: 'electric bulb',
 };
 
 const SPEECH_SYNONYM_MAP: Record<string, string> = {
@@ -85,6 +102,17 @@ const SPEECH_SYNONYM_MAP: Record<string, string> = {
   chair: 'wooden chair',
   table: 'wooden table',
   lamp: 'desk lamp',
+  bulb: 'electric bulb',
+  'light bulb': 'electric bulb',
+  lightbulb: 'electric bulb',
+  motor: 'electric motor',
+  'ceiling fan': 'fan',
+  'desk fan': 'fan',
+  'table fan': 'fan',
+  windmill: 'wind turbine',
+  'wind mill': 'wind turbine',
+  'wax candle': 'candle',
+  'birthday candle': 'candle',
   sword: 'medieval sword',
   shield: 'knight shield',
   crown: 'royal crown',
@@ -164,6 +192,24 @@ const TOKEN_STOP_WORDS = new Set<string>([
   'out',
   'yes',
   'yeah',
+  'its',
+  'on',
+  'off',
+  'color',
+  'colour',
+  'bigger',
+  'larger',
+  'smaller',
+  'size',
+  'glow',
+  'float',
+  'jump',
+  'wobble',
+  'breathe',
+  'faster',
+  'quicker',
+  'slower',
+  'speed',
 ]);
 
 const SPATIAL_PATTERNS: Array<{ re: RegExp; anchor: 'hand' | 'head' | 'desk' | 'person' }> = [
@@ -184,10 +230,35 @@ const GREETING_OR_FILLER_RE =
   /^(?:hi|hello|hey|good morning|good afternoon|good evening|thanks|thank you|bye|goodbye|see you|never mind|ok|okay|alright|cool|nice|wow)[.!?\s]*$/i;
 
 const VISUAL_IMPERATIVE_RE =
-  /\b(?:show|visualize|display|render|imagine|create|generate|spawn|summon|build|draw|make|explain|demonstrate|animate|spin|rotate|orbit|bounce|move|put|remove|delete|hide|structure of|pull up|give me)\b/i;
+  /\b(?:show|visualize|display|render|imagine|create|generate|spawn|summon|build|draw|make|explain|demonstrate|animate|spin|rotate|orbit|bounce|glow|illuminate|shine|float|levitate|jump|wobble|breathe|play|turn on|turn off|switch on|switch off|power on|power off|light up|shut off|shut down|bigger|larger|smaller|enlarge|shrink|move|put|remove|delete|hide|structure of|pull up|give me)\b/i;
 
 const UNRESOLVED_FOLLOWUP_RE =
-  /^(?:(?:now|please|okay|ok|hey|well|so|just|alright|let's|lets|can you|could you|would you)(?:[,.:!?]+)?\s+)*(?:(?:move|put|make|turn|color|change|update|remove|delete|hide|animate|spin|rotate|bounce|orbit|fall|hover|pulse|swing|shake|flip|pause|resume|stop)\s+(?:it|this|that)\b|(?:pause|resume|stop)(?:\s+(?:the\s+)?(?:animation|animating))?[.!?\s]*$)/i;
+  /^(?:(?:now|please|okay|ok|hey|well|so|just|alright|let's|lets|can you|could you|would you)(?:[,.:!?]+)?\s+)*(?:(?:move|put|make|turn|color|change|update|remove|delete|hide|animate|spin|rotate|bounce|orbit|fall|hover|pulse|swing|shake|flip|glow|float|jump|wobble|breathe|play|pause|resume|stop|switch|power|shut|scale|enlarge|shrink|speed|slow)\s+(?:it|its|this|that)\b|(?:turn|switch|power)\s+(?:on|off)(?:\s+(?:it|this|that))?[.!?\s]*$|(?:bigger|larger|smaller|enlarge|shrink|reset\s+size|faster|quicker|slower|speed\s+up|slow\s+down|light\s+up|shut\s+(?:off|down)|pause|resume|stop)(?:\s+(?:the\s+)?(?:animation|animating))?[.!?\s]*$|(?:change|update)\s+its\s+colou?r\b)/i;
+
+const EXTENDED_ANIM_RE =
+  /\b(rotate|spin|orbit|bounce|fall|hover|pulse|swing|shake|flip|glow|illuminate|shine|brighten|float|levitate|jump|hop|leap|wobble|jiggle|tilt|rock|breathe|sigh|play|wag|frisk|dance|perform)\b/i;
+
+const EXTENDED_ANIM_CANONICAL: Record<string, string> = {
+  illuminate: 'glow',
+  shine: 'glow',
+  brighten: 'glow',
+  levitate: 'float',
+  hop: 'jump',
+  leap: 'jump',
+  jiggle: 'wobble',
+  tilt: 'wobble',
+  rock: 'wobble',
+  sigh: 'breathe',
+  wag: 'play',
+  frisk: 'play',
+  dance: 'play',
+  perform: 'play',
+};
+
+function matchesWord(text: string, phrase: string): boolean {
+  const escaped = phrase.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(`(?:^|[^a-z0-9])${escaped}(?:$|[^a-z0-9])`, 'i').test(text);
+}
 
 function normalizeKey(value: string): string {
   return value
@@ -420,10 +491,10 @@ export class SemanticExtractor {
       }
     }
 
-    // 3. Procedural concept match (exact or substring)
+    // 3. Procedural concept match (exact or word-boundary)
     for (const cand of expanded) {
       for (const proc of PROCEDURAL_CONCEPTS) {
-        if (cand === proc || cand.includes(proc)) {
+        if (cand === proc || matchesWord(cand, proc)) {
           const canonical = PROCEDURAL_CANONICAL[proc] ?? proc;
           const catEntry = this.exactIndex.get(canonical) ?? this.aliasIndex.get(canonical);
           return { concept: canonical, entry: catEntry };
@@ -524,7 +595,7 @@ export class SemanticExtractor {
     }
 
     const active = this.tracker.getActiveEntity();
-    const hasCoref = /\b(it|this|that)\b/i.test(textClean);
+    const hasCoref = /\b(it|its|this|that)\b/i.test(textClean);
 
     // Guard against orphan follow-up commands when no active entity exists
     // (e.g. "Move it onto the table" must not match "table" as a new concept).
@@ -552,11 +623,24 @@ export class SemanticExtractor {
     }
 
     // Check conversational correction/update on active entity
-    if (hasCoref && active.entityId && active.concept) {
-      const colorMatch = /\b(red|blue|green|yellow|black|white|orange|purple|pink|brown|gray|grey)\b/i.exec(textClean);
-      const animMatch = /\b(rotate|spin|orbit|bounce|fall|hover|pulse|swing|shake|flip|stop|pause|resume)\b/i.exec(
+    const barePowerMatch =
+      /^(?:(?:please|now|ok|okay)\s+)*(?:(?:turn|switch|power)\s+(?:(?:it|this|that)\s+)?(on|off)|(?:turn|switch|power)\s+(on|off)(?:\s+(?:it|this|that))?|light\s+(?:up(?:\s+(?:it|this|that))?|(?:it|this|that)\s+up)|shut\s+(?:(?:off|down)(?:\s+(?:it|this|that))?|(?:it|this|that)\s+(?:off|down)))[.!?]*$/i.exec(
         textClean
       );
+    const bareSizeMatch =
+      /^(?:(?:please|now|ok|okay)\s+)*(?:make\s+(?:it|this|that)\s+)?(bigger|larger|smaller|(?:normal|default|original)\s+size)[.!?]*$/i.exec(
+        textClean
+      ) ||
+      /^(?:(?:please|now|ok|okay)\s+)*(enlarge|grow|shrink|scale\s+up|scale\s+down|reset\s+size)(?:\s+(?:it|this|that))?[.!?]*$/i.exec(
+        textClean
+      );
+
+    if ((hasCoref || barePowerMatch || bareSizeMatch) && active.entityId && active.concept) {
+      const colorMatch = /\b(red|blue|green|yellow|black|white|orange|purple|pink|brown|gray|grey)\b/i.exec(textClean);
+      const animMatch =
+        /\b(rotate|spin|orbit|bounce|fall|hover|pulse|swing|shake|flip|glow|illuminate|shine|brighten|float|levitate|jump|hop|leap|wobble|jiggle|tilt|rock|breathe|sigh|play|wag|frisk|dance|perform|stop|pause|resume)\b/i.exec(
+          textClean
+        );
       const speedMatch = /\b(faster|slower)\b/i.exec(textClean);
       const spatialHit = SPATIAL_PATTERNS.find((p) => p.re.test(textClean));
       const removeHit = /\b(remove|delete|hide)\b/i.test(textClean);
@@ -573,12 +657,44 @@ export class SemanticExtractor {
         });
       }
 
-      if (colorMatch || animMatch || speedMatch || spatialHit) {
+      if (colorMatch || animMatch || speedMatch || spatialHit || barePowerMatch || bareSizeMatch) {
         const relationships: SemanticRelationship[] = [];
         const explicitInfo: string[] = [];
         const coreferences: CoreferenceResolution[] = [
           { text_reference: 'it', resolved_entity: active.entityId },
         ];
+        if (barePowerMatch) {
+          const pState = (
+            barePowerMatch[1] ||
+            barePowerMatch[2] ||
+            (/\bshut\b/i.test(textClean) ? 'off' : 'on')
+          ).toLowerCase();
+          relationships.push({
+            subject: active.entityId,
+            predicate: 'power_state',
+            object: pState,
+            type: 'action',
+            confidence: 0.9,
+          });
+          explicitInfo.push(`${active.concept} power ${pState}`);
+        }
+        if (bareSizeMatch) {
+          const rawSz = bareSizeMatch[1].toLowerCase();
+          const sz =
+            rawSz === 'bigger' || rawSz === 'larger' || rawSz === 'enlarge' || rawSz === 'grow' || rawSz === 'scale up'
+              ? 'bigger'
+              : rawSz === 'smaller' || rawSz === 'shrink' || rawSz === 'scale down'
+                ? 'smaller'
+                : 'reset';
+          relationships.push({
+            subject: active.entityId,
+            predicate: 'size_change',
+            object: sz,
+            type: 'property',
+            confidence: 0.9,
+          });
+          explicitInfo.push(`${active.concept} size ${sz}`);
+        }
         if (colorMatch) {
           const c = colorMatch[1].toLowerCase();
           relationships.push({
@@ -591,7 +707,8 @@ export class SemanticExtractor {
           explicitInfo.push(`${active.concept} color ${c}`);
         }
         if (animMatch) {
-          const a = animMatch[1].toLowerCase();
+          const rawAnim = animMatch[1].toLowerCase();
+          const a = EXTENDED_ANIM_CANONICAL[rawAnim] ?? rawAnim;
           relationships.push({
             subject: active.entityId,
             predicate: 'animation',
@@ -717,9 +834,10 @@ export class SemanticExtractor {
       explicitInfo.push(`${matchedConcept} anchored on ${spatialHit.anchor}`);
     }
 
-    const animMatch = /\b(rotate|spin|orbit|bounce|fall|hover|pulse|swing|shake|flip)\b/i.exec(textClean);
+    const animMatch = EXTENDED_ANIM_RE.exec(textClean);
     if (animMatch) {
-      const a = animMatch[1].toLowerCase();
+      const rawAnim = animMatch[1].toLowerCase();
+      const a = EXTENDED_ANIM_CANONICAL[rawAnim] ?? rawAnim;
       relationships.push({
         subject: matchedConcept,
         predicate: 'animation',
@@ -730,7 +848,28 @@ export class SemanticExtractor {
       explicitInfo.push(`${matchedConcept} ${a}`);
     }
 
-    this.tracker.setActiveEntity(entityId, matchedConcept);
+    const powerMatchNamed =
+      /\b(?:turn|switch|power)\s+(on|off)\b|\b(on|off)\s*$/i.exec(textClean) ||
+      (/\blight\s+up\b/i.test(textClean) ? ['light up', 'on'] : null) ||
+      (/\bshut\s+(?:off|down)\b/i.test(textClean) ? ['shut off', 'off'] : null);
+    if (powerMatchNamed) {
+      const pState = (powerMatchNamed[1] || powerMatchNamed[2] || 'on').toLowerCase();
+      relationships.push({
+        subject: matchedConcept,
+        predicate: 'power_state',
+        object: pState,
+        type: 'action',
+        confidence: 0.9,
+      });
+      explicitInfo.push(`${matchedConcept} power ${pState}`);
+    }
+
+    const isPowerOff = relationships.some(
+      (r) => r.predicate === 'power_state' && r.object === 'off'
+    );
+    if (!isPowerOff) {
+      this.tracker.setActiveEntity(entityId, matchedConcept);
+    }
 
     return buildNlpPayload(textClean, intent, matchedConcept, {
       entityId,

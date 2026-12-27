@@ -45,10 +45,183 @@ const ANIM_CANONICAL: Record<string, string> = {
   moving: 'move',
   running: 'run',
   standing: 'stand',
+  glowing: 'glow',
+  illuminate: 'glow',
+  illuminating: 'glow',
+  light_up: 'glow',
+  shine: 'glow',
+  shining: 'glow',
+  brighten: 'glow',
+  brightening: 'glow',
+  floating: 'float',
+  levitate: 'float',
+  levitating: 'float',
+  jumping: 'jump',
+  hop: 'jump',
+  hopping: 'jump',
+  leap: 'jump',
+  leaping: 'jump',
+  wobbling: 'wobble',
+  jiggle: 'wobble',
+  jiggling: 'wobble',
+  tilt: 'wobble',
+  tilting: 'wobble',
+  rock: 'wobble',
+  rocking: 'wobble',
+  breathing: 'breathe',
+  sigh: 'breathe',
+  sighing: 'breathe',
+  playing: 'play',
+  wag: 'play',
+  wagging: 'play',
+  frisk: 'play',
+  frisking: 'play',
+  dance: 'play',
+  dancing: 'play',
+  perform: 'play',
+  performing: 'play',
+  operating: 'operate',
+  turn_on: 'turn_on',
+  power_on: 'turn_on',
+  turn_off: 'stop',
+  power_off: 'stop',
   stopped: 'stop',
   paused: 'pause',
   resumed: 'resume',
 };
+
+const CONCEPT_ALIAS_MAP: Record<string, string> = {
+  bulb: 'electric bulb',
+  'light bulb': 'electric bulb',
+  lightbulb: 'electric bulb',
+  'incandescent bulb': 'electric bulb',
+  'lamp bulb': 'electric bulb',
+  motor: 'electric motor',
+  'induction motor': 'electric motor',
+  'ac motor': 'electric motor',
+  electromotor: 'electric motor',
+  'drive motor': 'electric motor',
+  lamp: 'desk lamp',
+  'table lamp': 'desk lamp',
+  'reading lamp': 'desk lamp',
+  'study light': 'desk lamp',
+  'task light': 'desk lamp',
+  'ceiling fan': 'fan',
+  'desk fan': 'fan',
+  'table fan': 'fan',
+  'electric fan': 'fan',
+  'cooling fan': 'fan',
+  windmill: 'wind turbine',
+  'wind mill': 'wind turbine',
+  'wind generator': 'wind turbine',
+  'renewable energy turbine': 'wind turbine',
+  kitty: 'cat',
+  kitten: 'cat',
+  'kitty cat': 'cat',
+  feline: 'cat',
+  'domestic cat': 'cat',
+  'wax candle': 'candle',
+  'birthday candle': 'candle',
+};
+
+const LIGHT_EMITTING_CONCEPTS = new Set<string>([
+  'electric bulb',
+  'bulb',
+  'light bulb',
+  'lightbulb',
+  'incandescent bulb',
+  'lamp bulb',
+  'desk lamp',
+  'lamp',
+  'table lamp',
+  'reading lamp',
+  'study light',
+  'candle',
+  'wax candle',
+  'birthday candle',
+]);
+
+const ROTARY_POWER_CONCEPTS = new Set<string>([
+  'electric motor',
+  'motor',
+  'induction motor',
+  'ac motor',
+  'electromotor',
+  'drive motor',
+  'wind turbine',
+  'windmill',
+  'wind mill',
+  'wind generator',
+  'fan',
+  'desk fan',
+  'table fan',
+  'electric fan',
+  'cooling fan',
+  'ceiling fan',
+  'planetary gear',
+  'gear train',
+  'jet engine',
+  'steam turbine',
+  'water pump',
+]);
+
+const PLAYFUL_CONCEPTS = new Set<string>([
+  'cat',
+  'kitty',
+  'kitten',
+  'kitty cat',
+  'feline',
+  'dog',
+  'puppy',
+  'doggy',
+]);
+
+function resolvePowerOnAnimation(concept: string): string {
+  const lower = concept.trim().toLowerCase().replace(/_/g, ' ');
+  const canon = CONCEPT_ALIAS_MAP[lower] ?? lower;
+  if (LIGHT_EMITTING_CONCEPTS.has(lower) || LIGHT_EMITTING_CONCEPTS.has(canon)) {
+    return 'glow';
+  }
+  if (ROTARY_POWER_CONCEPTS.has(lower) || ROTARY_POWER_CONCEPTS.has(canon)) {
+    return 'operate';
+  }
+  if (PLAYFUL_CONCEPTS.has(lower) || PLAYFUL_CONCEPTS.has(canon)) {
+    return 'play';
+  }
+  return 'glow';
+}
+
+function findMatchingActiveVisual(
+  visualState: VisualStateManager,
+  entityId: string | null,
+  conceptName: string
+): ActiveVisual | null {
+  if (entityId) {
+    const byId = visualState.getVisual(entityId);
+    if (byId) return byId;
+  }
+  const byConcept = visualState.getVisualByConcept(conceptName);
+  if (byConcept) return byConcept;
+
+  const lower = conceptName.trim().toLowerCase().replace(/_/g, ' ');
+  const canon = CONCEPT_ALIAS_MAP[lower] ?? lower;
+  const byCanon =
+    visualState.getVisual(canon.replace(/\s+/g, '_')) ??
+    visualState.getVisualByConcept(canon);
+  if (byCanon) return byCanon;
+
+  for (const vis of visualState.getAllActive()) {
+    const visLower = vis.concept.trim().toLowerCase().replace(/_/g, ' ');
+    const visCanon = CONCEPT_ALIAS_MAP[visLower] ?? visLower;
+    if (visCanon === canon || visLower === canon) {
+      return vis;
+    }
+  }
+  return null;
+}
+
+const ACTIVE_CUE_RE =
+  /\b(?:move|put|place|remove|delete|hide|stop|pause|resume|turn\s+(?:on|off)|switch\s+(?:on|off)|power\s+(?:on|off)|light\s+up|shut\s+(?:off|down)|start|bigger|larger|smaller|enlarge|shrink|scale\s+(?:up|down)|reset\s+size|glow|illuminate|shine|brighten|float|levitate|jump|hop|leap|wobble|jiggle|tilt|rock|breathe|sigh|play|wag|frisk|dance|perform|faster|slower)\b/i;
 
 function normalizeAnimationName(raw: string): string {
   const lower = raw.trim().toLowerCase();
@@ -145,7 +318,17 @@ export class ContextManager implements SharedEntityTracker {
       }
 
       const primary = nlpEvent.entities.find((e) => e.status !== 'mentioned');
-      if (primary && !/\b(remove|delete|hide)\b/i.test(nlpEvent.text_segment)) {
+      const isSpeedOnlyOp =
+        nlpEvent.relationships.some((r) => r.predicate === 'speed_modifier') &&
+        !nlpEvent.relationships.some((r) => r.predicate === 'animation');
+      const isIdleGuardedOp =
+        isSpeedOnlyOp ||
+        nlpEvent.relationships.some(
+          (r) =>
+            (r.predicate === 'power_state' && r.object === 'off') ||
+            r.predicate === 'size_change'
+        );
+      if (primary && !isIdleGuardedOp && !/\b(remove|delete|hide)\b/i.test(nlpEvent.text_segment)) {
         this.tracker.setActiveEntity(primary.id, primary.name);
         this.context.coreference_map['it'] = primary.id;
         this.context.coreference_map['this'] = primary.id;
@@ -270,7 +453,9 @@ export class OpportunityDetector {
       const hasActionOrSpatial = nlpEvent.relationships.some(
         (r) => r.type === 'action' || r.type === 'spatial'
       );
-      if (!hasActionableCoref && !hasActionOrSpatial) {
+      const hasActiveCue =
+        ACTIVE_CUE_RE.test(nlpEvent.text_segment) && visualState.getAllActive().length > 0;
+      if (!hasActionableCoref && !hasActionOrSpatial && !hasActiveCue) {
         return {
           is_opportunity: false,
           confidence: 0.0,
@@ -438,8 +623,7 @@ export class VisualPlanner {
     if (newEntities.length > 0) {
       const ent = newEntities[0];
       primaryEntityId = ent.id;
-      const existing =
-        visualState.getVisual(primaryEntityId) ?? visualState.getVisualByConcept(ent.name);
+      const existing = findMatchingActiveVisual(visualState, primaryEntityId, ent.name);
       if (existing) {
         actionType = 'UPDATE';
         targetVisual = existing;
@@ -453,8 +637,7 @@ export class VisualPlanner {
       if (fallbackEntities.length > 0) {
         const ent = fallbackEntities[0];
         primaryEntityId = ent.id;
-        const existing =
-          visualState.getVisual(primaryEntityId) ?? visualState.getVisualByConcept(ent.name);
+        const existing = findMatchingActiveVisual(visualState, primaryEntityId, ent.name);
         if (existing) {
           actionType = 'UPDATE';
           targetVisual = existing;
@@ -465,15 +648,38 @@ export class VisualPlanner {
       }
     }
 
-    // 3. Specific intent actions (REMOVE / ANIMATE / MOVE)
+    // 3. Specific intent actions (REMOVE / POWER / SIZE / ANIMATE / MOVE)
     const textLower = nlpEvent.text_segment.toLowerCase();
     const animRel = nlpEvent.relationships.find((r) => r.predicate === 'animation');
+    const powerRel = nlpEvent.relationships.find((r) => r.predicate === 'power_state');
+    const sizeRel = nlpEvent.relationships.find((r) => r.predicate === 'size_change');
     const speedRel = nlpEvent.relationships.find((r) => r.predicate === 'speed_modifier');
     const anchoredRel = nlpEvent.relationships.find(
       (r) =>
         r.predicate === 'anchored_on' &&
         (r.object === 'hand' || r.object === 'desk' || r.object === 'head' || r.object === 'person')
     );
+
+    if (powerRel?.object.toLowerCase() === 'off' && !targetVisual) {
+      return {
+        ...emptyPlan,
+        reason: 'No active visual to turn off.',
+      };
+    }
+
+    if (sizeRel && !targetVisual) {
+      return {
+        ...emptyPlan,
+        reason: 'No active visual to resize.',
+      };
+    }
+
+    if (speedRel && !animRel && !targetVisual) {
+      return {
+        ...emptyPlan,
+        reason: 'No active visual to adjust speed.',
+      };
+    }
 
     if (/\b(remove|delete|hide)\b/.test(textLower)) {
       if (targetVisual) {
@@ -484,10 +690,13 @@ export class VisualPlanner {
           reason: 'No active visual matches removal target.',
         };
       }
+    } else if (sizeRel) {
+      actionType = 'UPDATE';
     } else if (
+      powerRel ||
       animRel ||
       speedRel ||
-      /\b(animate|rotate|orbit|bounce|fall|hover|pulse|swing|shake|flip|spin|faster|slower|make it run|running|stand)\b/.test(
+      /\b(animate|rotate|orbit|bounce|fall|hover|pulse|swing|shake|flip|spin|glow|illuminate|shine|brighten|float|levitate|jump|hop|leap|wobble|jiggle|tilt|rock|breathe|sigh|play|wag|frisk|dance|perform|operate|faster|slower|make it run|running|stand)\b/.test(
         textLower
       ) ||
       /\b(pause|resume|stop)(?:\s+the)?\s+(?:animation|animating)\b/.test(textLower)
@@ -565,9 +774,25 @@ export class VisualPlanner {
       };
     }
 
+    if (sizeRel && targetVisual) {
+      const prevScale = targetVisual.spatial?.scale ?? 1.0;
+      const dir = sizeRel.object.toLowerCase();
+      let nextScale = prevScale;
+      if (dir === 'bigger') {
+        nextScale = Math.min(2.0, Math.max(0.4, Number((prevScale * 1.25).toFixed(4))));
+      } else if (dir === 'smaller') {
+        nextScale = Math.min(2.0, Math.max(0.4, Number((prevScale * 0.8).toFixed(4))));
+      } else if (dir === 'reset') {
+        nextScale = 1.0;
+      }
+      spatialInfo.scale = nextScale;
+    } else if (actionType !== 'CREATE' && targetVisual?.spatial?.scale != null) {
+      spatialInfo.scale = targetVisual.spatial.scale;
+    }
+
     // 5. Representation type
     let repType: RepresentationType = '3d';
-    if (textLower.includes('graph') || textLower.includes('chart')) {
+    if (/\b(?:graph|chart)\b/i.test(textLower)) {
       repType = 'graph';
     }
 
@@ -587,7 +812,16 @@ export class VisualPlanner {
     }
 
     const extractAnimationName = (): string | null => {
-      if (animRel) return normalizeAnimationName(animRel.object);
+      if (powerRel) {
+        return powerRel.object.toLowerCase() === 'off'
+          ? 'stop'
+          : resolvePowerOnAnimation(concept);
+      }
+      if (animRel) {
+        const norm = normalizeAnimationName(animRel.object);
+        if (norm === 'turn_on') return resolvePowerOnAnimation(concept);
+        return norm;
+      }
       const phraseOrder: Array<[string, string]> = [
         ['pause the animation', 'pause'],
         ['resume the animation', 'resume'],
@@ -601,6 +835,25 @@ export class VisualPlanner {
         ['pause', 'pause'],
         ['resume', 'resume'],
         ['stop', 'stop'],
+        ['operate', 'operate'],
+        ['glow', 'glow'],
+        ['illuminate', 'glow'],
+        ['shine', 'glow'],
+        ['brighten', 'glow'],
+        ['float', 'float'],
+        ['levitate', 'float'],
+        ['jump', 'jump'],
+        ['hop', 'jump'],
+        ['leap', 'jump'],
+        ['wobble', 'wobble'],
+        ['jiggle', 'wobble'],
+        ['tilt', 'wobble'],
+        ['rock', 'wobble'],
+        ['breathe', 'breathe'],
+        ['sigh', 'breathe'],
+        ['play', 'play'],
+        ['wag', 'play'],
+        ['dance', 'play'],
         ['rotate', 'rotate'],
         ['orbit', 'orbit'],
         ['bounce', 'bounce'],
@@ -615,7 +868,8 @@ export class VisualPlanner {
         ['stand', 'stand'],
       ];
       for (const [phrase, name] of phraseOrder) {
-        if (textLower.includes(phrase)) return name;
+        const escaped = phrase.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        if (new RegExp(`\\b${escaped}\\b`, 'i').test(textLower)) return name;
       }
       return null;
     };

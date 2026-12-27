@@ -32,7 +32,7 @@ _UNKNOWN_LICENSE_TOKENS: frozenset[str] = frozenset({
 
 DEFAULT_SYNONYMS: Dict[str, List[str]] = {
     "dog": ["puppy", "puppies", "doggy", "doggie", "pup", "pooch", "hound", "canine"],
-    "cat": ["kitten", "kittens", "kitty", "kitty cat", "tabby", "feline"],
+    "cat": ["kitten", "kittens", "kitty", "kitty cat", "tabby", "feline", "domestic cat"],
     "sports car": ["ferrari", "lamborghini", "porsche", "corvette", "mustang", "racecar", "race car", "supercar"],
     "car": ["automobile", "sedan", "vehicle", "suv", "coupe", "tesla", "bmw", "audi", "truck"],
     "coffee mug": ["mug", "coffee cup", "tea cup", "teacup", "cup"],
@@ -45,6 +45,11 @@ DEFAULT_SYNONYMS: Dict[str, List[str]] = {
     "water molecule": ["water", "h2o"],
     "chair": ["seat", "armchair", "stool"],
     "book": ["manual", "notebook", "textbook", "novel"],
+    "electric motor": ["motor", "induction motor", "ac motor", "electromotor", "drive motor"],
+    "desk lamp": ["lamp", "table lamp", "task light", "reading lamp", "study light"],
+    "fan": ["desk fan", "table fan", "cooling fan", "electric fan", "ceiling fan"],
+    "wind turbine": ["windmill", "wind mill", "wind generator", "renewable energy turbine"],
+    "apple": ["fruit", "red apple", "green apple"],
 }
 
 
